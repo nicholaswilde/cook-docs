@@ -1,0 +1,8 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "cook-docs",
+  "description": "A tool for automatically generating markdown documentation for cooklang recipes",
+  "folders": [
+    "docs"
+  ]
+}
