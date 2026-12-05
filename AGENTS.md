@@ -124,6 +124,12 @@ Use `ripwire` CLI (prefixed with `rtk ripwire`) for AST codebase mapping, call g
 - **Atomic Edits**: `rtk ripwire <dir> --replace-symbol-body=SYM --edit-payload=FILE` without whole-file re-reading.
 <!-- ripwire-end -->
 
+<!-- context7-begin -->
+## Context7 Live Docs CLI (`ctx7`)
+
+Use `ctx7` CLI inside `ctx_execute` first for library/SDK docs before `search_web`; CLI-only, no MCP.
+<!-- context7-end -->
+
 <!-- ripgrep-guidelines-begin -->
 ## Ripgrep Guidelines
 
@@ -171,12 +177,18 @@ NEVER commit or stage sensitive credentials or secrets:
 
 **`cook-docs`**: Rust CLI generating standardized Markdown documentation from Cooklang (`.cook`) recipes using Go-compatible templates (`gtmpl-ng`).
 
-- `src/main.rs`: CLI entrypoint, logger init, recipe discovery, serial (`--dry-run`) or threaded rendering.
-- `src/lib.rs`: Library root (`config`, `cook`, `document`, `types`).
+- `src/main.rs`: CLI entrypoint, subcommand dispatch, logger init, serial (`--dry-run`) or threaded rendering.
+- `src/lib.rs`: Library root (`config`, `cook`, `doctor`, `document`, `enrichment`, `merge`, `nav`, `types`, `update`, `watch`).
 - `src/config.rs`: CLI (`clap`), config file (`.cookdocs`, `.cookdocs.yml`, `.cookdocs.yaml`), and env (`figment`) loading.
 - `src/cook.rs`: `.cook` file discovery (`.cookdocsignore` aware), path resolution, Cooklang parsing.
+- `src/doctor.rs`: Recipe/config diagnostics (`run_doctor`, `format_doctor_report`).
 - `src/document.rs`: `gtmpl-ng` template loading, custom template funcs, Markdown formatting and output.
+- `src/enrichment.rs`: Emoji/weights tables and recipe link index (`EmojiTable`, `WeightsTable`, `RecipeLinkIndex`, `RenderResources`).
+- `src/merge.rs`: Markdown section preservation (`merge_markdown`).
+- `src/nav.rs`: TOML/YAML navigation sync and validation (`sync_nav_file`, `validate_nav_file`).
 - `src/types.rs`: `Config`, `Recipe`, `Info`, `Ingredient`, `Cookware`, `Timer`, `Step`.
+- `src/update.rs`: Self-update release/checksum resolution (`SelfUpdateOptions`).
+- `src/watch.rs`: File watcher and debounced incremental rebuild (`run_watch`).
 - `docs/` & `zensical.toml`: Static docs site built with Zensical via `uv`.
 - `.agents/conductor/`: Archived legacy conductor tracks and workflow docs.
 

@@ -1,6 +1,6 @@
 ---
 name: release-summary
-description: Generates clean GitHub release summary based on git logs using scripts/release_summary.py and updates the GitHub draft or pre-release via gh. Trigger: /release-summary, "release summary", "generate release notes".
+description: Generates clean GitHub release summary based on git logs using scripts/release_summary.py and updates the GitHub release via gh. Trigger: /release-summary, "release summary", "generate release notes".
 ---
 
 # /release-summary [range]
