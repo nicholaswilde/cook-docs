@@ -80,12 +80,12 @@ fn get_ingredients_template() -> String {
         "{{ if .Amount.IsNumeric }}",
         "{{ if .Amount.QuantityRaw }}{{ .Amount.QuantityRaw }}{{ else }}{{ round .Amount.Quantity 2 }}{{ end }}",
         "{{ if .Amount.Unit }} {{ .Amount.Unit }}{{ end }}",
-        "{{ with toGrams .Amount .Name }} ({{ . }} g){{ end }} ",
+        "{{ if $.Config.WeightsFile }}{{ with toGrams .Amount .Name }} ({{ . }} g){{ end }}{{ end }} ",
         "{{ if $.Config.LinkDirs }}{{ linkRecipe .Name }}{{ else }}{{ .Name }}{{ end }}",
         "{{ else if .Amount.Quantity }}",
         "{{ round .Amount.Quantity 2 }}",
         "{{ if .Amount.Unit }} {{ .Amount.Unit }}{{ end }}",
-        "{{ with toGrams .Amount .Name }} ({{ . }} g){{ end }} ",
+        "{{ if $.Config.WeightsFile }}{{ with toGrams .Amount .Name }} ({{ . }} g){{ end }}{{ end }} ",
         "{{ if $.Config.LinkDirs }}{{ linkRecipe .Name }}{{ else }}{{ .Name }}{{ end }}",
         "{{ else if .Amount.QuantityRaw }}",
         "{{ if .Amount.Unit }}{{ .Amount.QuantityRaw }} {{ .Amount.Unit }} {{ if $.Config.LinkDirs }}{{ linkRecipe .Name }}{{ else }}{{ .Name }}{{ end }}",
@@ -2198,6 +2198,110 @@ mod tests {
         assert_eq!(
             link_recipe_fn(&[Value::String("plain".to_string())]).unwrap(),
             Value::String("plain".to_string())
+        );
+    }
+
+    #[test]
+    fn test_imperial_mass_to_grams_rendering_and_weights_file_guard() {
+        let dir = TempDir::new("imperial_mass_render");
+        let cook_dir = dir.0.join("cook");
+        let out_with_weights = dir.0.join("docs_with_weights");
+        let out_without_weights = dir.0.join("docs_without_weights");
+        let out_custom = dir.0.join("docs_custom");
+        fs::create_dir_all(&cook_dir).unwrap();
+
+        let recipe_cook = cook_dir.join("Lemon Pudding.cook");
+        fs::write(
+            &recipe_cook,
+            "Whisk @instant lemon pudding mix{3.4%oz}, @tomatillos{1%lb}, and @sugar{50%g} in #bowl{1}.\n",
+        )
+        .unwrap();
+
+        let weights_path = dir.0.join("weights.yaml");
+        fs::write(&weights_path, "sugar: 200\n").unwrap();
+
+        // Built-in cook.ingredients WITH weights_file converts unmapped oz/lb and skips metric g
+        let cfg_with = Config {
+            ignore_file: String::new(),
+            recipe_search_root: cook_dir.to_string_lossy().to_string(),
+            output_dir: out_with_weights.to_string_lossy().to_string(),
+            weights_file: weights_path.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+        let parsed_with =
+            crate::cook::parse_file(&recipe_cook.to_string_lossy(), &cfg_with).unwrap();
+        print_documentation(&parsed_with);
+        let md_with = fs::read_to_string(out_with_weights.join("lemon-pudding.md")).unwrap();
+        assert!(
+            md_with.contains("- 3.4 oz (96 g) instant lemon pudding mix"),
+            "with weights_file:\n{md_with}"
+        );
+        assert!(
+            md_with.contains("- 1 lb (454 g) tomatillos"),
+            "with weights_file:\n{md_with}"
+        );
+        assert!(
+            md_with.contains("- 50 g sugar"),
+            "with weights_file:\n{md_with}"
+        );
+
+        // Built-in cook.ingredients WITHOUT weights_file does not append (96 g) / (454 g)
+        let cfg_without = Config {
+            ignore_file: String::new(),
+            recipe_search_root: cook_dir.to_string_lossy().to_string(),
+            output_dir: out_without_weights.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+        let parsed_without =
+            crate::cook::parse_file(&recipe_cook.to_string_lossy(), &cfg_without).unwrap();
+        print_documentation(&parsed_without);
+        let md_without = fs::read_to_string(out_without_weights.join("lemon-pudding.md")).unwrap();
+        assert!(
+            md_without.contains("- 3.4 oz instant lemon pudding mix"),
+            "without weights_file:\n{md_without}"
+        );
+        assert!(
+            md_without.contains("- 1 lb tomatillos"),
+            "without weights_file:\n{md_without}"
+        );
+        assert!(
+            !md_without.contains("(96 g)"),
+            "without weights_file:\n{md_without}"
+        );
+        assert!(
+            !md_without.contains("(454 g)"),
+            "without weights_file:\n{md_without}"
+        );
+
+        // Custom template calling toGrams directly WITHOUT weights_file still emits 96 for 3.4 oz
+        let custom_tpl = cook_dir.join("custom.gotmpl");
+        fs::write(
+            &custom_tpl,
+            "{{ range .Ingredients }}{{ .Name }}={{ toGrams .Amount .Name }}\n{{ end }}",
+        )
+        .unwrap();
+        let cfg_custom = Config {
+            ignore_file: String::new(),
+            recipe_search_root: cook_dir.to_string_lossy().to_string(),
+            output_dir: out_custom.to_string_lossy().to_string(),
+            template_files: vec!["custom.gotmpl".to_string()],
+            ..Config::default()
+        };
+        let parsed_custom =
+            crate::cook::parse_file(&recipe_cook.to_string_lossy(), &cfg_custom).unwrap();
+        print_documentation(&parsed_custom);
+        let md_custom = fs::read_to_string(out_custom.join("lemon-pudding.md")).unwrap();
+        assert!(
+            md_custom.contains("instant lemon pudding mix=96"),
+            "custom without weights_file:\n{md_custom}"
+        );
+        assert!(
+            md_custom.contains("tomatillos=454"),
+            "custom without weights_file:\n{md_custom}"
+        );
+        assert!(
+            md_custom.contains("sugar=\n"),
+            "custom without weights_file:\n{md_custom}"
         );
     }
 

@@ -1,5 +1,7 @@
 use crate::types::Config;
-use cooklang::convert::{ConvertTo, ConvertUnit, ConvertValue, Converter, PhysicalQuantity, Unit};
+use cooklang::convert::{
+    ConvertTo, ConvertUnit, ConvertValue, Converter, PhysicalQuantity, System, Unit,
+};
 use figment::{
     Figment,
     providers::{Format, Json, Toml, Yaml},
@@ -576,7 +578,29 @@ fn find_unit_case_insensitive(converter: &Converter, raw: &str) -> Option<Arc<Un
     if matches!(no_dot, "fluid oz" | "fl.oz") {
         return converter.find_unit("fl oz");
     }
+    if no_dot == "lbs" {
+        return converter.find_unit("lb");
+    }
     None
+}
+
+fn convert_to_key(
+    converter: &Converter,
+    qty: f64,
+    unit: &Arc<Unit>,
+    target_key: &str,
+) -> Option<f64> {
+    let (ConvertValue::Number(val), _) = converter
+        .convert(
+            ConvertValue::Number(qty),
+            ConvertUnit::Unit(unit),
+            ConvertTo::Unit(ConvertUnit::Key(target_key)),
+        )
+        .ok()?
+    else {
+        return None;
+    };
+    (val.is_finite() && val > 0.0).then_some(val)
 }
 
 fn volume_to_ml(converter: &Converter, qty: f64, unit_str: &str) -> Option<(f64, Arc<Unit>)> {
@@ -587,17 +611,7 @@ fn volume_to_ml(converter: &Converter, qty: f64, unit_str: &str) -> Option<(f64,
     if unit.physical_quantity != PhysicalQuantity::Volume {
         return None;
     }
-    let (ConvertValue::Number(ml), _) = converter
-        .convert(
-            ConvertValue::Number(qty),
-            ConvertUnit::Unit(&unit),
-            ConvertTo::Unit(ConvertUnit::Key("ml")),
-        )
-        .ok()?
-    else {
-        return None;
-    };
-    (ml.is_finite() && ml > 0.0).then_some((ml, unit))
+    convert_to_key(converter, qty, &unit, "ml").map(|ml| (ml, unit))
 }
 
 fn parse_volume_expr(expr: &str) -> Option<(f64, String)> {
@@ -855,26 +869,40 @@ impl WeightsTable {
         false
     }
 
-    /// Convert a volumetric `(quantity, unit)` measurement of `name` to rounded grams.
-    /// Returns `None` when unmapped, already weight-based, non-volume, non-positive, or excluded.
+    /// Convert a volumetric or non-metric imperial mass `(quantity, unit)` measurement of `name` to rounded grams.
+    /// Returns `None` when unmapped (for volumes), already metric mass, non-volume/non-mass, non-positive, or excluded.
     pub fn to_grams(&self, quantity: f64, unit: &str, name: &str) -> Option<i64> {
-        if self.grams_per_ml.is_empty() || !quantity.is_finite() || quantity <= 0.0 {
+        if !quantity.is_finite() || quantity <= 0.0 {
             return None;
         }
-        let (ml, parsed_unit) = volume_to_ml(&self.converter, quantity, unit)?;
-        let is_small = matches!(parsed_unit.symbol(), "tsp" | "tbsp");
-        if self.is_excluded(name, is_small) {
-            return None;
-        }
-        for cand in lookup_candidates(name) {
-            if let Some(&density) = self.grams_per_ml.get(&cand) {
-                // Snap 1e-7 float truncation artifacts from bundled unit ratios (e.g. tbsp/cup = 1/16)
-                let snapped = ((ml * density) * 1e5).round() / 1e5;
-                let grams = snapped.round() as i64;
-                return (grams > 0).then_some(grams);
+        let parsed_unit = find_unit_case_insensitive(&self.converter, unit)?;
+        let grams_f = match parsed_unit.physical_quantity {
+            PhysicalQuantity::Mass => {
+                if parsed_unit.system == Some(System::Metric) || self.is_excluded(name, false) {
+                    return None;
+                }
+                convert_to_key(&self.converter, quantity, &parsed_unit, "g")?
             }
-        }
-        None
+            PhysicalQuantity::Volume => {
+                if self.grams_per_ml.is_empty() {
+                    return None;
+                }
+                let is_small = matches!(parsed_unit.symbol(), "tsp" | "tbsp");
+                if self.is_excluded(name, is_small) {
+                    return None;
+                }
+                let ml = convert_to_key(&self.converter, quantity, &parsed_unit, "ml")?;
+                let density = lookup_candidates(name)
+                    .into_iter()
+                    .find_map(|cand| self.grams_per_ml.get(&cand).copied())?;
+                ml * density
+            }
+            _ => return None,
+        };
+        // Snap 1e-7 float truncation artifacts from bundled unit ratios (e.g. tbsp/cup = 1/16)
+        let snapped = (grams_f * 1e5).round() / 1e5;
+        let grams = snapped.round() as i64;
+        (grams > 0).then_some(grams)
     }
 }
 
@@ -1383,9 +1411,9 @@ weights:
             Some(120)
         );
 
-        // Weight-based units, unknown units, zero qty, unmapped, and excluded return None
+        // Metric mass units, unknown units, zero qty, unmapped, and excluded return None
         assert_eq!(table.to_grams(100.0, "g", "all-purpose flour"), None);
-        assert_eq!(table.to_grams(4.0, "oz", "all-purpose flour"), None);
+        assert_eq!(table.to_grams(4.0, "oz", "all-purpose flour"), Some(113));
         assert_eq!(table.to_grams(2.0, "cloves", "garlic"), None);
         assert_eq!(table.to_grams(0.0, "cup", "flour"), None);
         assert_eq!(table.to_grams(1.0, "cup", "unknown item"), None);
@@ -1394,6 +1422,78 @@ weights:
         assert_eq!(table.to_grams(1.0, "tbsp", "ground cinnamon"), None);
         // Large volume unit of exclude_small_units still converts
         assert_eq!(table.to_grams(1.0, "cup", "salt"), Some(288));
+    }
+
+    #[test]
+    fn test_weights_imperial_mass_conversion() {
+        let table = WeightsTable::from_value(&serde_json::json!({
+            "exclude": ["watercress"],
+            "exclude_small_units": ["salt"],
+            "weights": {
+                "granulated sugar": 200,
+                "salt": 288
+            }
+        }))
+        .unwrap();
+
+        // Ounce variants
+        assert_eq!(
+            table.to_grams(3.4, "oz", "instant lemon pudding mix"),
+            Some(96)
+        );
+        assert_eq!(table.to_grams(4.0, "OZ", "all-purpose flour"), Some(113));
+        assert_eq!(table.to_grams(6.0, "oz.", "dark chocolate"), Some(170));
+        assert_eq!(table.to_grams(4.0, "ounce", "cheddar"), Some(113));
+        assert_eq!(table.to_grams(6.0, "ounces", "chocolate chips"), Some(170));
+
+        // Pound variants
+        assert_eq!(table.to_grams(1.0, "lb", "tomatillos"), Some(454));
+        assert_eq!(table.to_grams(1.0, "LB", "tomatillos"), Some(454));
+        assert_eq!(table.to_grams(1.0, "lb.", "tomatillos"), Some(454));
+        assert_eq!(table.to_grams(1.0, "lbs", "tomatillos"), Some(454));
+        assert_eq!(table.to_grams(1.0, "LBS", "tomatillos"), Some(454));
+        assert_eq!(table.to_grams(1.0, "lbs.", "tomatillos"), Some(454));
+        assert_eq!(table.to_grams(1.0, "pound", "ground beef"), Some(454));
+        assert_eq!(table.to_grams(2.0, "pounds", "potatoes"), Some(907));
+
+        // Unmapped ingredients work even with empty WeightsTable::default()
+        let empty = WeightsTable::default();
+        assert_eq!(empty.to_grams(6.0, "oz", "dark chocolate"), Some(170));
+        assert_eq!(empty.to_grams(1.0, "lbs", "butter"), Some(454));
+
+        // Already-metric mass units return None
+        for metric_unit in ["g", "G", "gram", "grams", "kg", "KG", "mg", "MG"] {
+            assert_eq!(
+                table.to_grams(100.0, metric_unit, "all-purpose flour"),
+                None,
+                "expected None for metric unit {metric_unit}"
+            );
+            assert_eq!(
+                empty.to_grams(100.0, metric_unit, "all-purpose flour"),
+                None,
+                "expected None on empty table for metric unit {metric_unit}"
+            );
+        }
+
+        // Explicit exclude suppresses imperial mass conversion; exclude_small_units does not
+        assert_eq!(table.to_grams(4.0, "oz", "watercress"), None);
+        assert_eq!(table.to_grams(1.0, "lb", "watercress"), None);
+        assert_eq!(table.to_grams(2.0, "oz", "kosher salt"), Some(57));
+
+        // Fluid ounces stay strictly on the volumetric density lookup path
+        assert_eq!(table.to_grams(8.0, "fl oz", "granulated sugar"), Some(200));
+        assert_eq!(
+            table.to_grams(8.0, "fluid oz", "granulated sugar"),
+            Some(200)
+        );
+        assert_eq!(table.to_grams(4.0, "fl oz", "unmapped liquid"), None);
+        assert_eq!(empty.to_grams(4.0, "fl oz", "water"), None);
+
+        // Zero, negative, NaN, and sub-0.5g mass return None
+        assert_eq!(table.to_grams(0.0, "oz", "butter"), None);
+        assert_eq!(table.to_grams(-2.0, "oz", "butter"), None);
+        assert_eq!(table.to_grams(f64::NAN, "oz", "butter"), None);
+        assert_eq!(table.to_grams(0.01, "oz", "saffron"), None);
     }
 
     #[test]
