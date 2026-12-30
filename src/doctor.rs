@@ -25,6 +25,8 @@ pub struct DoctorCheck {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<JsonValue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +47,15 @@ impl DoctorReport {
 
     /// Build a `DoctorReport` summary, marking warnings as unhealthy when `strict` is enabled.
     pub fn with_strict(checks: Vec<DoctorCheck>, strict: bool) -> Self {
+        Self::with_options(checks, strict, &[])
+    }
+
+    /// Build a `DoctorReport` summary with global or category-scoped strictness (`--strict-only`).
+    pub fn with_options(
+        checks: Vec<DoctorCheck>,
+        strict: bool,
+        strict_only: &[RecipeCheckKind],
+    ) -> Self {
         let ok = checks
             .iter()
             .filter(|c| c.severity == CheckSeverity::Ok)
@@ -58,7 +69,11 @@ impl DoctorReport {
             .filter(|c| c.severity == CheckSeverity::Error)
             .count();
         let total_checks = checks.len();
-        let healthy = errors == 0 && (!strict || warnings == 0);
+        let strict_warn = checks.iter().any(|c| {
+            c.severity == CheckSeverity::Warning
+                && strict_only.iter().any(|k| k.matches_category(&c.category))
+        });
+        let healthy = errors == 0 && (!strict || warnings == 0) && !strict_warn;
         Self {
             checks,
             total_checks,
@@ -77,10 +92,11 @@ pub enum RecipeCheckKind {
     Metadata,
     Emojis,
     Ignored,
+    Nav,
 }
 
 impl RecipeCheckKind {
-    /// Parse a `--only` check category name (case-insensitive).
+    /// Parse a `--only` / `--strict-only` check category name (case-insensitive).
     pub fn parse(raw: &str) -> Result<Self, String> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "syntax" | "recipe_syntax" => Ok(Self::Syntax),
@@ -88,9 +104,21 @@ impl RecipeCheckKind {
             "metadata" | "recipe_metadata" => Ok(Self::Metadata),
             "emojis" | "emoji" | "recipe_emojis" => Ok(Self::Emojis),
             "ignored" | "ignored_ingredients" | "recipe_ignored" => Ok(Self::Ignored),
+            "nav" | "nav_file" => Ok(Self::Nav),
             other => Err(format!(
-                "Unknown --only check category '{other}': expected one of syntax, images, metadata, emojis, ignored"
+                "Unknown --only check category '{other}': expected one of syntax, images, metadata, emojis, ignored, nav"
             )),
+        }
+    }
+
+    pub fn matches_category(self, category: &str) -> bool {
+        match self {
+            Self::Syntax => category == "recipe_syntax",
+            Self::Images => category == "recipe_images",
+            Self::Metadata => category == "recipe_metadata",
+            Self::Emojis => category == "recipe_emojis",
+            Self::Ignored => category == "recipe_ignored",
+            Self::Nav => matches!(category, "nav" | "nav_file"),
         }
     }
 }
@@ -100,6 +128,9 @@ pub struct DoctorOptions {
     pub check_recipes: bool,
     pub strict: bool,
     pub only: Vec<RecipeCheckKind>,
+    pub ignore_warnings: bool,
+    pub ignore_rules: Vec<String>,
+    pub strict_only: Vec<RecipeCheckKind>,
 }
 
 /// Run all diagnostic checks for `cook-docs`.
@@ -126,6 +157,7 @@ pub fn run_doctor_with_options(
                     severity: CheckSeverity::Ok,
                     message: format!("Configuration file valid: {}", path.display()),
                     path: Some(path.to_path_buf()),
+                    details: None,
                 });
             } else {
                 checks.push(DoctorCheck {
@@ -133,6 +165,7 @@ pub fn run_doctor_with_options(
                     severity: CheckSeverity::Ok,
                     message: "No custom configuration file found (using defaults)".into(),
                     path: None,
+                    details: None,
                 });
             }
 
@@ -150,6 +183,7 @@ pub fn run_doctor_with_options(
                             severity: CheckSeverity::Error,
                             message: err,
                             path: None,
+                            details: None,
                         });
                         Vec::new()
                     }
@@ -178,6 +212,11 @@ pub fn run_doctor_with_options(
                     &options.only,
                 ));
             }
+            if (options.check_recipes && options.only.is_empty())
+                || options.only.contains(&RecipeCheckKind::Nav)
+            {
+                checks.extend(check_nav_entries(&recipes, config, &options.only));
+            }
         }
         Err(err) => {
             checks.push(DoctorCheck {
@@ -185,11 +224,31 @@ pub fn run_doctor_with_options(
                 severity: CheckSeverity::Error,
                 message: err.clone(),
                 path: config_path.map(Path::to_path_buf),
+                details: None,
             });
         }
     }
 
-    DoctorReport::with_strict(checks, options.strict)
+    if !options.ignore_rules.is_empty() {
+        checks.retain(|c| {
+            let cat_lc = c.category.to_ascii_lowercase();
+            let rule_lc = c
+                .details
+                .as_ref()
+                .and_then(|d| d.get("rule"))
+                .and_then(JsonValue::as_str)
+                .map(|s| s.to_ascii_lowercase());
+            !options
+                .ignore_rules
+                .iter()
+                .any(|r| r == &cat_lc || rule_lc.as_deref() == Some(r.as_str()))
+        });
+    }
+    if options.ignore_warnings {
+        checks.retain(|c| c.severity != CheckSeverity::Warning);
+    }
+
+    DoctorReport::with_options(checks, options.strict, &options.strict_only)
 }
 
 fn check_emoji_config(
@@ -213,6 +272,7 @@ fn check_emoji_config(
                     "Emoji mappings valid ({ing_count} ingredient(s), {cw_count} cookware item(s))"
                 ),
                 path,
+                details: None,
             });
             Some(table)
         }
@@ -222,6 +282,7 @@ fn check_emoji_config(
                 severity: CheckSeverity::Error,
                 message: format!("Invalid emoji configuration: {err}"),
                 path,
+                details: None,
             });
             None
         }
@@ -243,12 +304,14 @@ fn check_weights_file(weights_file: &str, checks: &mut Vec<DoctorCheck>) {
                 table.len()
             ),
             path: Some(path),
+            details: None,
         }),
         Err(err) => checks.push(DoctorCheck {
             category: "weights_file".into(),
             severity: CheckSeverity::Error,
             message: format!("Invalid weights file: {err}"),
             path: Some(path),
+            details: None,
         }),
     }
 }
@@ -366,12 +429,14 @@ fn check_convert_images(convert_images: &str, checks: &mut Vec<DoctorCheck>) {
             severity: CheckSeverity::Ok,
             message: "WebP converter available (cwebp)".into(),
             path: None,
+            details: None,
         }),
         _ => checks.push(DoctorCheck {
             category: "convert_images".into(),
             severity: CheckSeverity::Warning,
             message: "convert_images = \"webp\" requires 'cwebp' on PATH (will fall back to raw image copy)".into(),
             path: None,
+            details: None,
         }),
     }
 }
@@ -391,12 +456,14 @@ fn check_nav_file(nav_file: &str, checks: &mut Vec<DoctorCheck>) {
                 sections
             ),
             path: Some(path),
+            details: None,
         }),
         Err(err) => checks.push(DoctorCheck {
             category: "nav_file".into(),
             severity: CheckSeverity::Error,
             message: format!("Invalid nav file: {err}"),
             path: Some(path),
+            details: None,
         }),
     }
 }
@@ -433,6 +500,7 @@ fn check_ignored_ingredients_config(
                     severity: CheckSeverity::Error,
                     message: format!("Invalid ignored ingredients configuration: {err}"),
                     path: Some(file_path.clone()),
+                    details: None,
                 });
                 return None;
             }
@@ -451,8 +519,154 @@ fn check_ignored_ingredients_config(
         severity: CheckSeverity::Ok,
         message: format!("Ignored ingredients valid ({} item(s))", normalized.len()),
         path,
+        details: None,
     });
     Some(normalized)
+}
+
+fn parse_diag_line(msg: &str) -> Option<usize> {
+    let rest = msg.strip_prefix("line ")?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+fn syntax_warning_rule(msg: &str, source_line: Option<&str>) -> &'static str {
+    let lc = msg.to_ascii_lowercase();
+    if msg.contains(">>")
+        || lc.contains("deprecated")
+        || source_line.is_some_and(|l| l.trim_start().starts_with(">>"))
+    {
+        "deprecated_metadata_syntax"
+    } else {
+        "syntax_warning"
+    }
+}
+
+fn check_nav_entries(
+    recipes: &[PathBuf],
+    config: &Config,
+    only: &[RecipeCheckKind],
+) -> Vec<DoctorCheck> {
+    if config.nav_file.trim().is_empty() {
+        if only == [RecipeCheckKind::Nav] {
+            return vec![DoctorCheck {
+                category: "nav".into(),
+                severity: CheckSeverity::Warning,
+                message: "No nav_file configured; skipping nav integrity audit".into(),
+                path: None,
+                details: Some(serde_json::json!({ "kind": "unconfigured" })),
+            }];
+        }
+        return Vec::new();
+    }
+
+    let nav_path = PathBuf::from(config.nav_file.trim());
+    let docs_dir_hint = crate::nav::read_nav_docs_dir(&nav_path);
+    let expected: Vec<crate::nav::NavEntry> = recipes
+        .iter()
+        .map(|p| {
+            let p_str = p.to_string_lossy();
+            let title = crate::cook::get_recipe_name(&p_str);
+            let out_path = crate::cook::get_new_recipe_path(&p_str, &title, config);
+            crate::nav::derive_nav_entry_from_paths(
+                &title,
+                Path::new(&out_path),
+                &config.output_dir,
+                &config.recipe_search_root,
+                &nav_path,
+                docs_dir_hint.as_deref(),
+            )
+        })
+        .collect();
+
+    let audit = match crate::nav::audit_nav_file(&nav_path, &expected) {
+        Ok(a) => a,
+        Err(err) => {
+            return vec![DoctorCheck {
+                category: "nav".into(),
+                severity: CheckSeverity::Error,
+                message: format!("Nav audit failed: {err}"),
+                path: Some(nav_path),
+                details: None,
+            }];
+        }
+    };
+
+    let mut checks = Vec::new();
+    for b in &audit.broken_entries {
+        checks.push(DoctorCheck {
+            category: "nav".into(),
+            severity: CheckSeverity::Error,
+            message: format!(
+                "Broken nav entry '{}' -> '{}' in {} ({})",
+                b.title,
+                b.rel_path,
+                nav_path.display(),
+                b.section
+            ),
+            path: Some(nav_path.clone()),
+            details: Some(serde_json::json!({
+                "kind": "broken",
+                "section": b.section,
+                "title": b.title,
+                "rel_path": b.rel_path,
+            })),
+        });
+    }
+    for d in &audit.duplicate_entries {
+        checks.push(DoctorCheck {
+            category: "nav".into(),
+            severity: CheckSeverity::Warning,
+            message: format!(
+                "Duplicate nav entry '{}' -> '{}' in {} ({})",
+                d.title,
+                d.rel_path,
+                nav_path.display(),
+                d.section
+            ),
+            path: Some(nav_path.clone()),
+            details: Some(serde_json::json!({
+                "kind": "duplicate",
+                "section": d.section,
+                "title": d.title,
+                "rel_path": d.rel_path,
+            })),
+        });
+    }
+    for m in &audit.missing_entries {
+        checks.push(DoctorCheck {
+            category: "nav".into(),
+            severity: CheckSeverity::Warning,
+            message: format!(
+                "Missing nav entry '{}' -> '{}' in {}",
+                m.title,
+                m.rel_path,
+                nav_path.display()
+            ),
+            path: Some(nav_path.clone()),
+            details: Some(serde_json::json!({
+                "kind": "missing",
+                "title": m.title,
+                "rel_path": m.rel_path,
+            })),
+        });
+    }
+
+    if checks.is_empty() {
+        checks.push(DoctorCheck {
+            category: "nav".into(),
+            severity: CheckSeverity::Ok,
+            message: format!(
+                "Nav integrity valid: {} ({} entry/entries across {} section(s))",
+                nav_path.display(),
+                audit.total_entries,
+                audit.sections_count
+            ),
+            path: Some(nav_path),
+            details: None,
+        });
+    }
+    checks
 }
 
 fn check_recipes(
@@ -506,6 +720,7 @@ fn check_recipes(
                     recipe_path.display()
                 ),
                 path: Some(recipe_path.clone()),
+                details: Some(serde_json::json!({ "recipe": recipe_name })),
             });
         }
 
@@ -519,6 +734,7 @@ fn check_recipes(
                 if run_syntax {
                     for err in &validation.errors {
                         syntax_errors += 1;
+                        let line = parse_diag_line(err);
                         syntax_issues.push(DoctorCheck {
                             category: "recipe_syntax".into(),
                             severity: CheckSeverity::Error,
@@ -528,10 +744,27 @@ fn check_recipes(
                                 err
                             ),
                             path: Some(recipe_path.clone()),
+                            details: Some(serde_json::json!({
+                                "line": line,
+                                "rule": "syntax_error",
+                            })),
                         });
                     }
+                    let source_lines: Vec<String> = if validation.warnings.is_empty() {
+                        Vec::new()
+                    } else {
+                        fs::read_to_string(recipe_path)
+                            .map(|s| s.lines().map(str::to_string).collect())
+                            .unwrap_or_default()
+                    };
                     for warn_msg in &validation.warnings {
                         syntax_warnings += 1;
+                        let line = parse_diag_line(warn_msg);
+                        let source_line = line
+                            .and_then(|n| n.checked_sub(1))
+                            .and_then(|idx| source_lines.get(idx))
+                            .map(String::as_str);
+                        let rule = syntax_warning_rule(warn_msg, source_line);
                         syntax_issues.push(DoctorCheck {
                             category: "recipe_syntax".into(),
                             severity: CheckSeverity::Warning,
@@ -541,6 +774,10 @@ fn check_recipes(
                                 warn_msg
                             ),
                             path: Some(recipe_path.clone()),
+                            details: Some(serde_json::json!({
+                                "line": line,
+                                "rule": rule,
+                            })),
                         });
                     }
                 }
@@ -566,6 +803,7 @@ fn check_recipes(
                                 recipe_path.display()
                             ),
                             path: Some(recipe_path.clone()),
+                            details: Some(serde_json::json!({ "missing_keys": missing })),
                         });
                     }
                 }
@@ -608,6 +846,10 @@ fn check_recipes(
                                 parts.join("; ")
                             ),
                             path: Some(recipe_path.clone()),
+                            details: Some(serde_json::json!({
+                                "unmapped_ingredients": unmapped_ing,
+                                "unmapped_cookware": unmapped_cw,
+                            })),
                         });
                     }
                 }
@@ -634,6 +876,7 @@ fn check_recipes(
                                 flagged.join(", ")
                             ),
                             path: Some(recipe_path.clone()),
+                            details: Some(serde_json::json!({ "ignored_ingredients": flagged })),
                         });
                     }
                 }
@@ -645,6 +888,7 @@ fn check_recipes(
                     severity: CheckSeverity::Error,
                     message: format!("Failed to validate '{}': {}", recipe_path.display(), err),
                     path: Some(recipe_path.clone()),
+                    details: Some(serde_json::json!({ "rule": "io_error" })),
                 });
             }
         }
@@ -658,6 +902,7 @@ fn check_recipes(
                 severity: CheckSeverity::Ok,
                 message: format!("Cooklang syntax valid for {} recipe(s)", recipes.len()),
                 path: None,
+                details: None,
             });
         } else {
             checks.extend(syntax_issues);
@@ -677,6 +922,7 @@ fn check_recipes(
                     recipes.len()
                 ),
                 path: None,
+                details: None,
             });
         } else {
             checks.extend(image_issues);
@@ -694,6 +940,7 @@ fn check_recipes(
                     recipes.len()
                 ),
                 path: None,
+                details: None,
             });
         } else {
             checks.extend(metadata_issues);
@@ -710,6 +957,7 @@ fn check_recipes(
                     recipes.len()
                 ),
                 path: None,
+                details: None,
             });
         } else {
             checks.extend(emoji_issues);
@@ -726,6 +974,7 @@ fn check_recipes(
                     recipes.len()
                 ),
                 path: None,
+                details: None,
             });
         } else {
             checks.extend(ignored_issues);
@@ -760,6 +1009,7 @@ fn check_recipe_search_root(
                 search_root.display()
             ),
             path: Some(search_root.to_path_buf()),
+            details: None,
         });
         return Vec::new();
     }
@@ -773,6 +1023,7 @@ fn check_recipe_search_root(
                 search_root.display()
             ),
             path: Some(search_root.to_path_buf()),
+            details: None,
         });
         return Vec::new();
     }
@@ -788,6 +1039,7 @@ fn check_recipe_search_root(
                 search_root.display()
             ),
             path: Some(search_root.to_path_buf()),
+            details: None,
         });
     } else {
         checks.push(DoctorCheck {
@@ -799,6 +1051,7 @@ fn check_recipe_search_root(
                 recipes.len()
             ),
             path: Some(search_root.to_path_buf()),
+            details: None,
         });
     }
     recipes
@@ -811,6 +1064,7 @@ fn check_ignore_file(ignore_file: &str) -> Vec<DoctorCheck> {
             severity: CheckSeverity::Ok,
             message: "Ignore file disabled (empty ignore_file setting)".into(),
             path: None,
+            details: None,
         }];
     }
 
@@ -848,6 +1102,7 @@ fn check_ignore_file_in(base_dir: &Path, ignore_file: &str) -> Vec<DoctorCheck> 
             severity,
             message: msg,
             path: Some(ignore_path),
+            details: None,
         }];
     }
 
@@ -860,6 +1115,7 @@ fn check_ignore_file_in(base_dir: &Path, ignore_file: &str) -> Vec<DoctorCheck> 
                 ignore_path.display()
             ),
             path: Some(ignore_path),
+            details: None,
         }];
     }
 
@@ -874,6 +1130,7 @@ fn check_ignore_file_in(base_dir: &Path, ignore_file: &str) -> Vec<DoctorCheck> 
                 err
             ),
             path: Some(ignore_path),
+            details: None,
         }];
     }
     if let Err(err) = builder.build() {
@@ -886,6 +1143,7 @@ fn check_ignore_file_in(base_dir: &Path, ignore_file: &str) -> Vec<DoctorCheck> 
                 err
             ),
             path: Some(ignore_path),
+            details: None,
         }];
     }
 
@@ -894,6 +1152,7 @@ fn check_ignore_file_in(base_dir: &Path, ignore_file: &str) -> Vec<DoctorCheck> 
         severity: CheckSeverity::Ok,
         message: format!("Ignore file valid: {}", ignore_path.display()),
         path: Some(ignore_path),
+        details: None,
     }]
 }
 
@@ -902,6 +1161,20 @@ fn check_templates(
     recipes: &[PathBuf],
     template_files: &[String],
 ) -> Vec<DoctorCheck> {
+    check_templates_with_compiler(search_root, recipes, template_files, |root, path, tpls| {
+        crate::document::build_documentation_template(root, path, tpls).map(|_| ())
+    })
+}
+
+fn check_templates_with_compiler<F>(
+    search_root: &Path,
+    recipes: &[PathBuf],
+    template_files: &[String],
+    mut compile: F,
+) -> Vec<DoctorCheck>
+where
+    F: FnMut(&str, &str, &[String]) -> Result<(), String>,
+{
     let mut checks = Vec::new();
     let search_root_str = search_root.to_string_lossy();
 
@@ -922,37 +1195,49 @@ fn check_templates(
                         resolved.display()
                     ),
                     path: Some(resolved),
+                    details: None,
                 });
             }
         }
     }
 
-    // Compile templates for all discovered recipes, or once against search_root when none exist
+    // Deduplicate template compilation by resolved template path set
     let targets: Vec<PathBuf> = if recipes.is_empty() {
         vec![search_root.join("__probe__.cook")]
     } else {
         recipes.to_vec()
     };
 
+    let mut cache: std::collections::HashMap<Vec<PathBuf>, Result<(), String>> =
+        std::collections::HashMap::new();
     let mut compiled_count = 0usize;
     let mut had_error = false;
     for recipe_path in &targets {
         let recipe_str = recipe_path.to_string_lossy();
-        match crate::document::build_documentation_template(
+        let resolved_set = crate::document::resolve_template_paths_for_recipe(
             &search_root_str,
             &recipe_str,
             template_files,
-        ) {
-            Ok(_) => compiled_count += 1,
-            Err(err) => {
+        );
+        let result = if let Some(cached) = cache.get(&resolved_set) {
+            cached.clone()
+        } else {
+            let res = compile(&search_root_str, &recipe_str, template_files);
+            if let Err(ref err) = res {
                 had_error = true;
                 checks.push(DoctorCheck {
                     category: "templates".into(),
                     severity: CheckSeverity::Error,
                     message: format!("Template compilation failed for {}: {}", recipe_str, err),
                     path: Some(recipe_path.clone()),
+                    details: None,
                 });
             }
+            cache.insert(resolved_set, res.clone());
+            res
+        };
+        if result.is_ok() {
+            compiled_count += 1;
         }
     }
 
@@ -967,6 +1252,7 @@ fn check_templates(
             severity: CheckSeverity::Ok,
             message: format!("Templates valid ({detail})"),
             path: None,
+            details: None,
         });
     }
 
@@ -1004,6 +1290,7 @@ fn check_output_dir(output_dir: &str, search_root: &Path) -> Vec<DoctorCheck> {
                     search_root.display()
                 ),
                 path: Some(search_root.to_path_buf()),
+                details: None,
             }],
             Err(err) => vec![DoctorCheck {
                 category: "output_dir".into(),
@@ -1014,6 +1301,7 @@ fn check_output_dir(output_dir: &str, search_root: &Path) -> Vec<DoctorCheck> {
                     err
                 ),
                 path: Some(search_root.to_path_buf()),
+                details: None,
             }],
         };
     }
@@ -1026,6 +1314,7 @@ fn check_output_dir(output_dir: &str, search_root: &Path) -> Vec<DoctorCheck> {
                 severity: CheckSeverity::Error,
                 message: format!("Output path is not a directory: {}", out_path.display()),
                 path: Some(out_path.to_path_buf()),
+                details: None,
             }];
         }
         return match check_dir_writable(out_path) {
@@ -1034,6 +1323,7 @@ fn check_output_dir(output_dir: &str, search_root: &Path) -> Vec<DoctorCheck> {
                 severity: CheckSeverity::Ok,
                 message: format!("Output directory is writable: {}", out_path.display()),
                 path: Some(out_path.to_path_buf()),
+                details: None,
             }],
             Err(err) => vec![DoctorCheck {
                 category: "output_dir".into(),
@@ -1044,6 +1334,7 @@ fn check_output_dir(output_dir: &str, search_root: &Path) -> Vec<DoctorCheck> {
                     err
                 ),
                 path: Some(out_path.to_path_buf()),
+                details: None,
             }],
         };
     }
@@ -1062,6 +1353,7 @@ fn check_output_dir(output_dir: &str, search_root: &Path) -> Vec<DoctorCheck> {
                         out_path.display()
                     ),
                     path: Some(out_path.to_path_buf()),
+                    details: None,
                 }],
                 Err(err) => vec![DoctorCheck {
                     category: "output_dir".into(),
@@ -1072,6 +1364,7 @@ fn check_output_dir(output_dir: &str, search_root: &Path) -> Vec<DoctorCheck> {
                         err
                     ),
                     path: Some(out_path.to_path_buf()),
+                    details: None,
                 }],
             };
         }
@@ -1085,6 +1378,7 @@ fn check_output_dir(output_dir: &str, search_root: &Path) -> Vec<DoctorCheck> {
                         p.display()
                     ),
                     path: Some(p.to_path_buf()),
+                    details: None,
                 }];
             }
             return match check_dir_writable(p) {
@@ -1097,6 +1391,7 @@ fn check_output_dir(output_dir: &str, search_root: &Path) -> Vec<DoctorCheck> {
                         p.display()
                     ),
                     path: Some(out_path.to_path_buf()),
+                    details: None,
                 }],
                 Err(err) => vec![DoctorCheck {
                     category: "output_dir".into(),
@@ -1108,6 +1403,7 @@ fn check_output_dir(output_dir: &str, search_root: &Path) -> Vec<DoctorCheck> {
                         err
                     ),
                     path: Some(out_path.to_path_buf()),
+                    details: None,
                 }],
             };
         }
@@ -1122,6 +1418,7 @@ fn check_output_dir(output_dir: &str, search_root: &Path) -> Vec<DoctorCheck> {
             out_path.display()
         ),
         path: Some(out_path.to_path_buf()),
+        details: None,
     }]
 }
 
@@ -1190,12 +1487,14 @@ mod tests {
                 severity: CheckSeverity::Ok,
                 message: "ok".into(),
                 path: None,
+                details: None,
             },
             DoctorCheck {
                 category: "templates".into(),
                 severity: CheckSeverity::Warning,
                 message: "warn".into(),
                 path: None,
+                details: None,
             },
         ];
         let report = DoctorReport::new(checks);
@@ -1210,6 +1509,7 @@ mod tests {
             severity: CheckSeverity::Error,
             message: "err".into(),
             path: None,
+            details: None,
         }]);
         assert_eq!(report_err.errors, 1);
         assert!(!report_err.healthy);
@@ -1223,18 +1523,21 @@ mod tests {
                 severity: CheckSeverity::Ok,
                 message: "Config ok".into(),
                 path: None,
+                details: None,
             },
             DoctorCheck {
                 category: "ignore_file".into(),
                 severity: CheckSeverity::Warning,
                 message: "Ignore warn".into(),
                 path: None,
+                details: None,
             },
             DoctorCheck {
                 category: "templates".into(),
                 severity: CheckSeverity::Error,
                 message: "Template err".into(),
                 path: None,
+                details: None,
             },
         ]);
 
@@ -1384,6 +1687,69 @@ mod tests {
                 .iter()
                 .any(|c| c.severity == CheckSeverity::Error)
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_check_templates_deduplicates_identical_template_sets() {
+        let dir = temp_dir("tpl_dedup");
+        let sub = dir.join("sub");
+        let override_dir = dir.join("override");
+        fs::create_dir_all(&sub).unwrap();
+        fs::create_dir_all(&override_dir).unwrap();
+        fs::write(dir.join("recipe.md.gotmpl"), "# {{ .Info.RecipeName }}\n").unwrap();
+
+        let mut recipes = Vec::new();
+        for i in 0..5 {
+            let p = if i < 3 {
+                dir.join(format!("R{i}.cook"))
+            } else {
+                sub.join(format!("R{i}.cook"))
+            };
+            fs::write(&p, "Boil @water{1%l}.").unwrap();
+            recipes.push(p);
+        }
+
+        let mut compile_calls = 0usize;
+        let checks = check_templates_with_compiler(
+            &dir,
+            &recipes,
+            &["recipe.md.gotmpl".to_string()],
+            |_, _, _| {
+                compile_calls += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(compile_calls, 1);
+        assert!(checks.iter().any(|c| {
+            c.severity == CheckSeverity::Ok && c.message.contains("compiled templates for 5 recipe")
+        }));
+
+        // Adding a subdir override template produces a second distinct template set
+        fs::write(
+            override_dir.join("recipe.md.gotmpl"),
+            "# Override {{ .Info.RecipeName }}\n",
+        )
+        .unwrap();
+        let extra = override_dir.join("Special.cook");
+        fs::write(&extra, "Boil @water{1%l}.").unwrap();
+        recipes.push(extra);
+
+        let mut compile_calls_2 = 0usize;
+        let checks_2 = check_templates_with_compiler(
+            &dir,
+            &recipes,
+            &["recipe.md.gotmpl".to_string()],
+            |_, _, _| {
+                compile_calls_2 += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(compile_calls_2, 2);
+        assert!(checks_2.iter().any(|c| {
+            c.severity == CheckSeverity::Ok && c.message.contains("compiled templates for 6 recipe")
+        }));
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1659,6 +2025,7 @@ mod tests {
                 check_recipes: true,
                 strict: false,
                 only: vec![RecipeCheckKind::Images],
+                ..DoctorOptions::default()
             },
         );
         assert!(
@@ -1685,6 +2052,7 @@ mod tests {
                 check_recipes: true,
                 strict: true,
                 only: vec![RecipeCheckKind::Images],
+                ..DoctorOptions::default()
             },
         );
         assert!(!rep_images_strict.healthy);
@@ -1699,6 +2067,7 @@ mod tests {
                 check_recipes: true,
                 strict: true,
                 only: vec![RecipeCheckKind::Ignored],
+                ..DoctorOptions::default()
             },
         );
         assert!(!rep_ignored.healthy);
@@ -1741,6 +2110,7 @@ mod tests {
                     check_recipes: true,
                     strict: true,
                     only: vec![RecipeCheckKind::Ignored],
+                    ..DoctorOptions::default()
                 },
             );
             assert!(rep.healthy, "file {:?} report: {rep:#?}", file_path);
@@ -1794,6 +2164,133 @@ mod tests {
             RecipeCheckKind::Ignored
         );
         assert!(RecipeCheckKind::parse("nope").is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_wave5_nav_audit_structured_details_and_warning_filters() {
+        let dir = temp_dir("wave5_doc");
+        let cook_dir = dir.join("cook");
+        let docs_dir = dir.join("docs");
+        fs::create_dir_all(&cook_dir).unwrap();
+        fs::create_dir_all(docs_dir.join("breads")).unwrap();
+        fs::write(docs_dir.join("index.md"), "# Home\n").unwrap();
+        fs::write(docs_dir.join("breads/sourdough.md"), "# Sourdough\n").unwrap();
+
+        let recipe = cook_dir.join("Sourdough.cook");
+        fs::write(
+            &recipe,
+            ">> serves: 4\nBake @mystery{1%cup} in #oddpan{1}.\n",
+        )
+        .unwrap();
+
+        let emoji_path = dir.join("emoji.yaml");
+        fs::write(
+            &emoji_path,
+            "emoji:\n  ingredients:\n    - salt:\n        - salt\n",
+        )
+        .unwrap();
+        let nav_path = dir.join("zensical.toml");
+        fs::write(
+            &nav_path,
+            "[project]\nname = \"T\"\ndocs_dir = \"docs\"\nnav = [\n  { \"Breads\" = [\n    { \"Sourdough\" = \"breads/sourdough.md\" },\n    { \"Ghost\" = \"breads/ghost.md\" },\n  ] },\n  { \"Extra\" = [\n    { \"Sourdough\" = \"breads/sourdough.md\" },\n  ] },\n]\n",
+        )
+        .unwrap();
+
+        let cfg = Config {
+            ignore_file: String::new(),
+            recipe_search_root: cook_dir.to_string_lossy().to_string(),
+            output_dir: docs_dir.to_string_lossy().to_string(),
+            emoji_file: emoji_path.to_string_lossy().to_string(),
+            required_metadata: vec!["source".to_string()],
+            nav_file: nav_path.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+
+        // 1. Structured details populated across syntax, metadata, emojis, and nav
+        let rep = run_doctor_with_options(
+            None,
+            &Ok(cfg.clone()),
+            DoctorOptions {
+                check_recipes: true,
+                strict: false,
+                only: vec![
+                    RecipeCheckKind::Syntax,
+                    RecipeCheckKind::Metadata,
+                    RecipeCheckKind::Emojis,
+                    RecipeCheckKind::Nav,
+                ],
+                ignore_warnings: false,
+                ignore_rules: Vec::new(),
+                strict_only: Vec::new(),
+            },
+        );
+        let emoji_chk = rep
+            .checks
+            .iter()
+            .find(|c| c.category == "recipe_emojis")
+            .unwrap();
+        assert_eq!(
+            emoji_chk.details.as_ref().unwrap()["unmapped_ingredients"],
+            serde_json::json!(["mystery"])
+        );
+        assert_eq!(
+            emoji_chk.details.as_ref().unwrap()["unmapped_cookware"],
+            serde_json::json!(["oddpan"])
+        );
+        let meta_chk = rep
+            .checks
+            .iter()
+            .find(|c| c.category == "recipe_metadata")
+            .unwrap();
+        assert_eq!(
+            meta_chk.details.as_ref().unwrap()["missing_keys"],
+            serde_json::json!(["source"])
+        );
+        assert!(rep.checks.iter().any(|c| {
+            c.category == "nav"
+                && c.details
+                    .as_ref()
+                    .is_some_and(|d| d["kind"] == "broken" && d["rel_path"] == "breads/ghost.md")
+        }));
+        assert!(rep.checks.iter().any(|c| {
+            c.category == "nav"
+                && c.details.as_ref().is_some_and(|d| {
+                    d["kind"] == "duplicate" && d["rel_path"] == "breads/sourdough.md"
+                })
+        }));
+
+        // 2. --ignore-warnings drops all Warning checks; --ignore-rule drops matching rule/category
+        let rep_no_warn = run_doctor_with_options(
+            None,
+            &Ok(cfg.clone()),
+            DoctorOptions {
+                check_recipes: true,
+                strict: true,
+                only: vec![RecipeCheckKind::Emojis],
+                ignore_warnings: true,
+                ignore_rules: Vec::new(),
+                strict_only: Vec::new(),
+            },
+        );
+        assert_eq!(rep_no_warn.warnings, 0);
+        assert!(rep_no_warn.healthy);
+
+        // 3. --strict-only emojis fails on emoji warnings while ignoring syntax warnings
+        let rep_strict_emojis = run_doctor_with_options(
+            None,
+            &Ok(cfg),
+            DoctorOptions {
+                check_recipes: true,
+                strict: false,
+                only: vec![RecipeCheckKind::Syntax, RecipeCheckKind::Emojis],
+                ignore_warnings: false,
+                ignore_rules: Vec::new(),
+                strict_only: vec![RecipeCheckKind::Emojis],
+            },
+        );
+        assert!(!rep_strict_emojis.healthy);
 
         let _ = fs::remove_dir_all(&dir);
     }

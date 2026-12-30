@@ -7,7 +7,7 @@ use figment::{
     providers::{Format, Json, Toml, Yaml},
 };
 use serde_json::Value as JsonValue;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -1109,12 +1109,136 @@ impl RecipeLinkIndex {
     }
 }
 
+/// Canonical metadata key alias lookup table (`#12`).
+#[derive(Debug, Clone)]
+pub struct MetadataAliases {
+    groups: BTreeMap<String, Vec<String>>,
+    to_canonical: HashMap<String, String>,
+}
+
+impl Default for MetadataAliases {
+    fn default() -> Self {
+        let mut aliases = Self {
+            groups: BTreeMap::new(),
+            to_canonical: HashMap::new(),
+        };
+        for (canonical, names) in [
+            (
+                "serves",
+                &["serves", "servings", "serving size", "serving_size"][..],
+            ),
+            ("total_time", &["total_time", "total time", "totaltime"][..]),
+            ("prep_time", &["prep_time", "prep time", "preptime"][..]),
+            ("cook_time", &["cook_time", "cook time", "cooktime"][..]),
+        ] {
+            aliases.register_group(canonical, names.iter().copied());
+        }
+        aliases
+    }
+}
+
+impl MetadataAliases {
+    pub fn from_config(config: &Config) -> Self {
+        let mut aliases = Self::default();
+        for (raw_canonical, raw_list) in &config.metadata_aliases {
+            let norm_canon = raw_canonical.trim().to_ascii_lowercase();
+            if norm_canon.is_empty() {
+                continue;
+            }
+            let target = aliases
+                .to_canonical
+                .get(&norm_canon)
+                .cloned()
+                .unwrap_or(norm_canon);
+            let iter = raw_list.iter().map(|s| s.as_str());
+            aliases.register_group(&target, iter);
+        }
+        aliases
+    }
+
+    fn register_group<'a>(&mut self, canonical: &str, names: impl Iterator<Item = &'a str>) {
+        let canon = canonical.trim().to_ascii_lowercase();
+        let entry = self.groups.entry(canon.clone()).or_default();
+        if !entry.iter().any(|x| x == &canon) {
+            entry.push(canon.clone());
+        }
+        self.to_canonical.insert(canon.clone(), canon.clone());
+        for raw in names {
+            let norm = raw.trim().to_ascii_lowercase();
+            if norm.is_empty() {
+                continue;
+            }
+            if !entry.iter().any(|x| x == &norm) {
+                entry.push(norm.clone());
+            }
+            self.to_canonical.insert(norm, canon.clone());
+        }
+    }
+
+    pub fn canonical_key(&self, key: &str) -> String {
+        let norm = key.trim().to_ascii_lowercase();
+        self.to_canonical.get(&norm).cloned().unwrap_or(norm)
+    }
+
+    pub fn aliases_for(&self, key: &str) -> Vec<String> {
+        let norm = key.trim().to_ascii_lowercase();
+        let canon = self.canonical_key(&norm);
+        let mut out = vec![norm.clone()];
+        if let Some(group) = self.groups.get(&canon) {
+            for item in group {
+                if item != &norm {
+                    out.push(item.clone());
+                }
+            }
+        }
+        out
+    }
+
+    pub fn is_servings_key(&self, key: &str) -> bool {
+        self.canonical_key(key) == "serves"
+    }
+
+    pub fn is_total_time_key(&self, key: &str) -> bool {
+        self.canonical_key(key) == "total_time"
+    }
+
+    pub fn lookup_in_gtmpl(
+        &self,
+        map: &HashMap<String, gtmpl_ng::Value>,
+        requested: &str,
+    ) -> Option<String> {
+        for cand in self.aliases_for(requested) {
+            for (k, v) in map {
+                if k.trim().to_ascii_lowercase() == cand
+                    && let Some(formatted) = gtmpl_meta_scalar_to_string(v)
+                {
+                    return Some(formatted);
+                }
+            }
+        }
+        None
+    }
+}
+
+fn gtmpl_meta_scalar_to_string(v: &gtmpl_ng::Value) -> Option<String> {
+    match v {
+        gtmpl_ng::Value::String(s) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
+        gtmpl_ng::Value::Number(n) => Some(n.to_string()),
+        gtmpl_ng::Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
 /// Shared read-only resources loaded once per render batch and shared across worker threads.
 #[derive(Debug, Default)]
 pub struct RenderResources {
     pub emoji: EmojiTable,
     pub weights: WeightsTable,
     pub links: RecipeLinkIndex,
+    pub metadata_aliases: MetadataAliases,
 }
 
 impl RenderResources {
@@ -1134,10 +1258,12 @@ impl RenderResources {
             }
         };
         let links = RecipeLinkIndex::build(config);
+        let metadata_aliases = MetadataAliases::from_config(config);
         Self {
             emoji,
             weights,
             links,
+            metadata_aliases,
         }
     }
 }
@@ -1643,5 +1769,37 @@ weights:
 
         assert!(EmojiTable::from_value(&serde_json::json!(42)).is_err());
         assert!(EmojiTable::from_value(&serde_json::json!({ "ingredients": [123] })).is_err());
+    }
+
+    #[test]
+    fn test_metadata_aliases_defaults_and_custom_groups() {
+        let mut cfg = Config::default();
+        cfg.metadata_aliases
+            .insert("serves".to_string(), vec!["yield".to_string()]);
+        cfg.metadata_aliases
+            .insert("heat".to_string(), vec!["scoville".to_string()]);
+
+        let aliases = MetadataAliases::from_config(&cfg);
+        assert!(aliases.is_servings_key("Serving Size"));
+        assert!(aliases.is_servings_key("yield"));
+        assert!(aliases.is_total_time_key("total time"));
+        assert!(aliases.is_total_time_key("totaltime"));
+        assert_eq!(aliases.canonical_key("prep time"), "prep_time");
+        assert_eq!(aliases.canonical_key("Scoville"), "heat");
+
+        let mut map = HashMap::new();
+        map.insert(
+            "Serving Size".to_string(),
+            gtmpl_ng::Value::String("4".to_string()),
+        );
+        map.insert("Scoville".to_string(), gtmpl_ng::Value::Number(5000.into()));
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&map, "serves").as_deref(),
+            Some("4")
+        );
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&map, "heat").as_deref(),
+            Some("5000")
+        );
     }
 }

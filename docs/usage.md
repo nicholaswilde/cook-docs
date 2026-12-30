@@ -38,16 +38,25 @@ Render one or more specific recipes while keeping `--recipe-search-root` as the 
 cook-docs -c ./cook -o ./docs --assets-dir ./docs/assets/images ./cook/breads/Bagels.cook
 # Override Info.ImageSlug selectively by source extension (keeps .png untouched):
 cook-docs -c ./cook -o ./docs --assets-dir ./docs/assets/images --image-ext-map jpg=webp,jpeg=webp ./cook/breads/Bagels.cook
-# Convert .jpg/.jpeg assets directly to WebP on copy (uses cwebp, leaves .png/.webp untouched):
+# Convert .jpg/.jpeg assets directly to WebP on copy (skips up-to-date .webp unless --force; falls back to .jpg/.jpeg if cwebp fails):
 cook-docs -c ./cook -o ./docs --assets-dir ./docs/assets/images --convert-images webp --image-quality 80 ./cook/breads/Bagels.cook
+# Optimize copied .png assets with oxipng when installed (skips up-to-date .png unless --force):
+cook-docs -c ./cook -o ./docs --assets-dir ./docs/assets/images --optimize-png ./cook/breads/Bagels.cook
 # Enrich output with emojis, gram weights, and internal recipe cross-links (ingredients + step directions):
 cook-docs -c ./cook -o ./docs --emoji-file ./includes/emoji.yaml --weights-file ./includes/weights.yaml --link-dirs sauces-and-dressings,ingredients --link-in-steps ./cook/mains/Tacos.cook
 ```
 
-Inspect parsed recipe data as JSON on stdout (single object for one recipe, JSON array for multiple):
+Inspect parsed recipe data as JSON on stdout (single object for one recipe by default; pass `--json-array` to always emit an array):
 
 ```bash
 cook-docs --jsonify | jq .
+cook-docs --jsonify --json-array | jq '.[]'
+```
+
+Override boolean config defaults or bound worker concurrency directly from the CLI:
+
+```bash
+cook-docs --no-dry-run --no-merge --no-link-in-steps --no-nav-sync --jobs 4
 ```
 
 Use an explicit configuration file (TOML, YAML, or JSON):
@@ -95,7 +104,7 @@ Customize the debounce delay (default `300` ms) and combine with standard flags:
 cook-docs watch --recipe-search-root ./recipes --output-dir ./docs --debounce 500
 ```
 
-Editing a single `.cook` file re-renders only that recipe; editing a template file re-renders recipes in that directory and nested subdirectories; editing a shared/external template re-renders all discovered recipes. Press `Ctrl+C` to stop.
+Editing a single `.cook` file or its companion image (`.jpg`, `.jpeg`, `.png`, `.webp`) re-renders only that recipe; editing a template file re-renders recipes in that directory and nested subdirectories; editing a shared/external template, enrichment file (`emoji_file`, `weights_file`, `ignored_ingredients_file`), or the active config file reloads settings and re-renders all discovered recipes. Press `Ctrl+C` to stop.
 
 ## :compass: Navigation Sync
 
@@ -111,11 +120,14 @@ cook-docs -c ./cook -o ./docs --nav-file ./mkdocs.yml
 # Preview planned nav changes without modifying the nav file or writing Markdown
 cook-docs -c ./cook -o ./docs --nav-file ./zensical.toml --dry-run
 
+# Sync and prune broken local Markdown entries from zensical.toml
+cook-docs -c ./cook -o ./docs --nav-file ./zensical.toml --prune-nav
+
 # Keep navigation synchronized automatically in watch mode
 cook-docs watch -c ./cook -o ./docs --nav-file ./zensical.toml
 ```
 
-`cook-docs` locates the most specific matching category or subcategory list (matching existing leaf paths first, then section names, then parent categories), deduplicates repeated entries, sorts leaves alphabetically, and preserves comments and unrelated configuration sections.
+`cook-docs` locates the most specific matching category or subcategory list (matching existing leaf paths first, then section names, then parent categories), cleans up stale entries when recipes move across sections, optionally removes broken local links with `--prune-nav`, deduplicates repeated entries, sorts leaves alphabetically, and preserves comments and unrelated configuration sections.
 
 ## :stethoscope: Doctor Diagnostics
 
@@ -129,26 +141,29 @@ cook-docs doc
 cook-docs doctor --json
 ```
 
-Pass `--check-recipes` (with optional positional `.cook` files or directories) to run recipe-level validation checks, `--only <CATEGORIES>` to filter specific check categories (`syntax`, `images`, `metadata`, `emojis`, `ignored`), and `--strict` to exit non-zero on warnings as well as errors:
+Pass `--check-recipes` (with optional positional `.cook` files or directories) to run recipe-level validation checks, `--only <CATEGORIES>` to filter specific check categories (`syntax`, `images`, `metadata`, `emojis`, `ignored`, `nav`), `--strict` to exit non-zero on all warnings, `--strict-only <CATEGORIES>` to fail only on warnings from specific categories, `--ignore-warnings` to drop warning checks, or `--ignore-rule <RULES>` to suppress specific rules (e.g., `deprecated_metadata_syntax`):
 
 ```bash
-# Validate Cooklang syntax, companion images, required metadata, emoji mappings, and ignored ingredients:
-cook-docs -c ./cook --emoji-file ./includes/emoji.yaml --required-metadata source,serves doctor --check-recipes
+# Validate Cooklang syntax, companion images, required metadata, emoji mappings, ignored ingredients, and nav:
+cook-docs -c ./cook --emoji-file ./includes/emoji.yaml --required-metadata source,serves --nav-file ./zensical.toml doctor --check-recipes
 # Run only syntax and ignored-ingredient checks in strict CI mode:
 cook-docs -c ./cook --ignored-ingredients-file ./cook/config/ignored_ingredients.yaml doctor --check-recipes --only syntax,ignored --strict
-# Validate specific recipe files in JSON mode:
-cook-docs -c ./cook --required-metadata source doctor --check-recipes --json ./cook/breads/Bagels.cook
+# Ignore legacy >> deprecation warnings while keeping emoji warnings strict:
+cook-docs -c ./cook --emoji-file ./includes/emoji.yaml doctor --only syntax,emojis --ignore-rule deprecated_metadata_syntax --strict-only emojis --json
+# Audit nav integrity (broken, duplicate, missing entries):
+cook-docs -c ./cook -o ./docs --nav-file ./zensical.toml doctor --only nav --json
 ```
 
-Recipe checks cover:
+Recipe and nav checks cover:
 
-- **Cooklang syntax (`recipe_syntax`)**: strict parse errors (`[ERROR]`) and parser warnings (`[WARN]`)
+- **Cooklang syntax (`recipe_syntax`)**: strict parse errors (`[ERROR]`) and parser warnings (`[WARN]`) with structured `details` (`line`, `rule`)
 - **Companion images (`recipe_images`)**: warns when no matching `.webp`, `.jpg`, `.jpeg`, or `.png` image exists alongside a recipe
-- **Required metadata (`recipe_metadata`)**: errors when any key listed in `required_metadata` / `--required-metadata` is missing or empty
-- **Unmapped emojis (`recipe_emojis`)**: warns about ingredients or cookware missing from `emoji_file` / inline `emoji` when configured
-- **Ignored ingredients (`recipe_ignored`)**: warns when a `.cook` file tags an ingredient listed in `ignored_ingredients_file` or `ignored_ingredients` with `@`
+- **Required metadata (`recipe_metadata`)**: errors when any key listed in `required_metadata` / `--required-metadata` is missing or empty (`details.missing_keys`)
+- **Unmapped emojis (`recipe_emojis`)**: warns about ingredients or cookware missing from `emoji_file` / inline `emoji` (`details.unmapped_ingredients`, `details.unmapped_cookware`)
+- **Ignored ingredients (`recipe_ignored`)**: warns when a `.cook` file tags an ingredient listed in `ignored_ingredients_file` or `ignored_ingredients` with `@` (`details.ignored_ingredients`)
+- **Navigation integrity (`nav`)**: errors on broken local links and warns on duplicate or missing entries in `zensical.toml` / `mkdocs.yml` (`details.kind`, `section`, `title`, `rel_path`)
 
-Passing `--only` implies `--check-recipes`. Exits non-zero when errors are detected (or on any warning with `--strict`).
+Passing `--only` implies `--check-recipes`. Exits non-zero when errors are detected (or on warnings with `--strict` / matching `--strict-only`).
 
 ## :arrow_up: Self-Update
 

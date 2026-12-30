@@ -15,6 +15,7 @@ pub enum NavActionKind {
     Added,
     Updated,
     Deduplicated,
+    Removed,
 }
 
 impl NavActionKind {
@@ -23,8 +24,25 @@ impl NavActionKind {
             NavActionKind::Added => "add",
             NavActionKind::Updated => "update",
             NavActionKind::Deduplicated => "dedupe",
+            NavActionKind::Removed => "remove",
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NavEntryLocation {
+    pub section: String,
+    pub title: String,
+    pub rel_path: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NavAuditReport {
+    pub sections_count: usize,
+    pub total_entries: usize,
+    pub broken_entries: Vec<NavEntryLocation>,
+    pub duplicate_entries: Vec<NavEntryLocation>,
+    pub missing_entries: Vec<NavEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +116,27 @@ pub fn validate_nav_file(nav_file: &Path) -> Result<usize, String> {
     }
 }
 
+fn is_external_url(rel_path: &str) -> bool {
+    let lc = rel_path.trim().to_ascii_lowercase();
+    lc.starts_with("http://") || lc.starts_with("https://")
+}
+
+fn resolve_docs_root(nav_file: &Path, docs_dir_hint: Option<&str>) -> PathBuf {
+    let nav_dir = nav_file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let docs_dir_name = docs_dir_hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("docs");
+    if Path::new(docs_dir_name).is_absolute() {
+        PathBuf::from(docs_dir_name)
+    } else {
+        nav_dir.join(docs_dir_name)
+    }
+}
+
 /// Sync rendered recipes into a Zensical (`zensical.toml`) or MkDocs (`mkdocs.yml`) nav file.
 /// Respects `dry_run` by computing planned changes without writing to disk.
 pub fn sync_nav_file(
@@ -105,7 +144,17 @@ pub fn sync_nav_file(
     recipes: &[Recipe],
     dry_run: bool,
 ) -> Result<NavSyncReport, String> {
-    if recipes.is_empty() {
+    sync_nav_file_with_options(nav_file, recipes, dry_run, false)
+}
+
+/// Sync rendered recipes into a nav file with cross-section move cleanup and optional broken-entry pruning.
+pub fn sync_nav_file_with_options(
+    nav_file: &Path,
+    recipes: &[Recipe],
+    dry_run: bool,
+    prune_nav: bool,
+) -> Result<NavSyncReport, String> {
+    if recipes.is_empty() && !prune_nav {
         return Ok(NavSyncReport::default());
     }
 
@@ -117,6 +166,7 @@ pub fn sync_nav_file(
         NavFormat::Toml => extract_toml_docs_dir(&content),
         NavFormat::Yaml => extract_yaml_docs_dir(&content),
     };
+    let docs_root = resolve_docs_root(nav_file, docs_dir_hint.as_deref());
 
     let mut seen_paths = HashSet::new();
     let mut entries = Vec::with_capacity(recipes.len());
@@ -129,13 +179,17 @@ pub fn sync_nav_file(
             entries.push(entry);
         }
     }
-    if entries.is_empty() {
+    if entries.is_empty() && !prune_nav {
         return Ok(NavSyncReport::default());
     }
 
     let (updated, report) = match format {
-        NavFormat::Toml => sync_toml_nav_str(&content, &entries)?,
-        NavFormat::Yaml => sync_yaml_nav_str(&content, &entries)?,
+        NavFormat::Toml => {
+            sync_toml_nav_str_with_options(&content, &entries, prune_nav.then_some(&docs_root))?
+        }
+        NavFormat::Yaml => {
+            sync_yaml_nav_str_with_options(&content, &entries, prune_nav.then_some(&docs_root))?
+        }
     };
 
     if !dry_run && report.modified {
@@ -144,6 +198,170 @@ pub fn sync_nav_file(
     }
 
     Ok(report)
+}
+
+/// Derive a nav entry from explicit output path, search root, and output dir (used by `doctor --only nav`).
+pub fn derive_nav_entry_from_paths(
+    title: &str,
+    output_path: &Path,
+    output_dir: &str,
+    recipe_search_root: &str,
+    nav_file: &Path,
+    docs_dir_hint: Option<&str>,
+) -> NavEntry {
+    let out_resolved = resolve_path_best_effort(output_path);
+    let docs_root = resolve_docs_root(nav_file, docs_dir_hint);
+
+    let rel_from_docs = strip_resolved_prefix(&out_resolved, &docs_root);
+    let rel_from_output = if !output_dir.trim().is_empty() {
+        strip_resolved_prefix(&out_resolved, Path::new(output_dir))
+    } else {
+        None
+    };
+    let rel_from_search = strip_resolved_prefix(
+        &out_resolved,
+        &crate::resolve_search_root(recipe_search_root),
+    );
+
+    let rel_path = rel_from_docs
+        .or(rel_from_output)
+        .or(rel_from_search)
+        .unwrap_or_default();
+
+    NavEntry {
+        title: title.trim().to_string(),
+        rel_path: normalize_rel_path(&rel_path),
+    }
+}
+
+/// Read a nav file's configured `docs_dir` hint (TOML or YAML), if any.
+pub fn read_nav_docs_dir(nav_file: &Path) -> Option<String> {
+    let format = detect_nav_format(nav_file).ok()?;
+    let content = fs::read_to_string(nav_file).ok()?;
+    match format {
+        NavFormat::Toml => extract_toml_docs_dir(&content),
+        NavFormat::Yaml => extract_yaml_docs_dir(&content),
+    }
+}
+
+/// Audit a nav file for broken local links, duplicate paths, and missing expected entries.
+pub fn audit_nav_file(
+    nav_file: &Path,
+    expected_entries: &[NavEntry],
+) -> Result<NavAuditReport, String> {
+    let format = detect_nav_format(nav_file)?;
+    let content = fs::read_to_string(nav_file)
+        .map_err(|e| format!("Could not read nav file '{}': {}", nav_file.display(), e))?;
+    let docs_dir_hint = match format {
+        NavFormat::Toml => extract_toml_docs_dir(&content),
+        NavFormat::Yaml => extract_yaml_docs_dir(&content),
+    };
+    let docs_root = resolve_docs_root(nav_file, docs_dir_hint.as_deref());
+
+    let (sections_count, leaves) = match format {
+        NavFormat::Toml => {
+            let doc: toml_edit::DocumentMut = content.parse().map_err(|e| {
+                format!(
+                    "Failed to parse TOML nav file '{}': {}",
+                    nav_file.display(),
+                    e
+                )
+            })?;
+            let (sections, has_nav) = collect_toml_sections(&doc);
+            if !has_nav {
+                return Err(format!(
+                    "Nav file '{}' does not define [project].nav or nav",
+                    nav_file.display()
+                ));
+            }
+            let mut leaves = Vec::new();
+            for sec in &sections {
+                let sec_name = format_section_display(&sec.meta.display_path);
+                match sec.root {
+                    TomlNavRoot::ProjectArrayOfTablesRoot | TomlNavRoot::TopArrayOfTablesRoot => {
+                        let aot = if matches!(sec.root, TomlNavRoot::ProjectArrayOfTablesRoot) {
+                            doc.get("project")
+                                .and_then(|p| p.as_table_like())
+                                .and_then(|p| p.get("nav"))
+                                .and_then(|n| n.as_array_of_tables())
+                        } else {
+                            doc.get("nav").and_then(|n| n.as_array_of_tables())
+                        };
+                        if let Some(aot) = aot {
+                            for table in aot.iter() {
+                                if table.len() == 1
+                                    && let Some((k, item)) = table.iter().next()
+                                    && let Some(p) = item.as_str()
+                                {
+                                    leaves.push(NavEntryLocation {
+                                        section: "(root)".to_string(),
+                                        title: k.to_string(),
+                                        rel_path: normalize_rel_path(p),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        let mut doc_clone = doc.clone();
+                        if let Some(arr) = resolve_toml_array_mut(&mut doc_clone, sec) {
+                            for val in arr.iter() {
+                                if let Some((title, rel_path)) = extract_toml_leaf(val) {
+                                    leaves.push(NavEntryLocation {
+                                        section: sec_name.clone(),
+                                        title,
+                                        rel_path,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            (sections.len(), leaves)
+        }
+        NavFormat::Yaml => {
+            let parsed = parse_yaml_nav_doc(&content)
+                .map_err(|e| format!("Invalid YAML nav file '{}': {}", nav_file.display(), e))?;
+            let mut sections = Vec::new();
+            collect_yaml_sections(&parsed.items, &mut Vec::new(), &mut sections);
+            let mut leaves = Vec::new();
+            collect_yaml_leaf_locations(&parsed.items, &mut Vec::new(), &mut leaves);
+            (sections.len(), leaves)
+        }
+    };
+
+    let mut seen_paths: HashSet<String> = HashSet::new();
+    let mut broken_entries = Vec::new();
+    let mut duplicate_entries = Vec::new();
+    for leaf in &leaves {
+        if is_external_url(&leaf.rel_path) {
+            continue;
+        }
+        let lc = leaf.rel_path.to_ascii_lowercase();
+        if !seen_paths.insert(lc) {
+            duplicate_entries.push(leaf.clone());
+        }
+        if !docs_root.join(&leaf.rel_path).exists() {
+            broken_entries.push(leaf.clone());
+        }
+    }
+
+    let mut missing_entries = Vec::new();
+    for expected in expected_entries {
+        let lc = normalize_rel_path(&expected.rel_path).to_ascii_lowercase();
+        if !lc.is_empty() && !seen_paths.contains(&lc) {
+            missing_entries.push(expected.clone());
+        }
+    }
+
+    Ok(NavAuditReport {
+        sections_count,
+        total_entries: leaves.len(),
+        broken_entries,
+        duplicate_entries,
+        missing_entries,
+    })
 }
 
 /// Derive a nav entry `(Recipe Name, rel/path.md)` for a rendered recipe relative to `nav_file`.
@@ -985,6 +1203,95 @@ pub fn sync_toml_nav_str(
     content: &str,
     entries: &[NavEntry],
 ) -> Result<(String, NavSyncReport), String> {
+    sync_toml_nav_str_with_options(content, entries, None)
+}
+
+fn should_remove_stale_or_broken(
+    title: &str,
+    rel_path: &str,
+    is_target_section: bool,
+    target_entries: &[NavEntry],
+    all_synced_paths_lc: &HashSet<String>,
+    prune_docs_root: Option<&Path>,
+) -> bool {
+    if is_external_url(rel_path) || is_index_page(rel_path) {
+        return false;
+    }
+    let path_lc = rel_path.to_ascii_lowercase();
+    let title_lc = title.to_ascii_lowercase();
+    if !is_target_section {
+        for e in target_entries {
+            if e.rel_path.to_ascii_lowercase() == path_lc
+                || (e.title.to_ascii_lowercase() == title_lc
+                    && !all_synced_paths_lc.contains(&path_lc))
+            {
+                return true;
+            }
+        }
+    }
+    if let Some(docs_root) = prune_docs_root
+        && !docs_root.join(rel_path).exists()
+    {
+        return true;
+    }
+    false
+}
+
+fn prune_toml_array_leaves(
+    arr: &mut toml_edit::Array,
+    section_name: &str,
+    target_entries: &[NavEntry],
+    all_synced_paths_lc: &HashSet<String>,
+    prune_docs_root: Option<&Path>,
+    is_target_section: bool,
+    changes: &mut Vec<NavChange>,
+) -> bool {
+    let mut keep_indices = Vec::new();
+    let mut removed = false;
+    for (idx, val) in arr.iter().enumerate() {
+        if let Some((title, rel_path)) = extract_toml_leaf(val)
+            && should_remove_stale_or_broken(
+                &title,
+                &rel_path,
+                is_target_section,
+                target_entries,
+                all_synced_paths_lc,
+                prune_docs_root,
+            )
+        {
+            changes.push(NavChange {
+                section: section_name.to_string(),
+                title,
+                rel_path,
+                kind: NavActionKind::Removed,
+            });
+            removed = true;
+            continue;
+        }
+        keep_indices.push(idx);
+    }
+    if removed {
+        let kept: Vec<toml_edit::Value> = keep_indices
+            .into_iter()
+            .filter_map(|i| arr.get(i).cloned())
+            .collect();
+        let trailing = arr.trailing().clone();
+        let trailing_comma = arr.trailing_comma();
+        arr.clear();
+        for v in kept {
+            arr.push_formatted(v);
+        }
+        arr.set_trailing_comma(trailing_comma);
+        arr.set_trailing(trailing);
+    }
+    removed
+}
+
+fn sync_toml_nav_str_with_options(
+    content: &str,
+    entries: &[NavEntry],
+    prune_docs_root: Option<&Path>,
+) -> Result<(String, NavSyncReport), String> {
     let mut doc: toml_edit::DocumentMut = content
         .parse()
         .map_err(|e| format!("Failed to parse TOML nav file: {e}"))?;
@@ -1005,9 +1312,99 @@ pub fn sync_toml_nav_str(
         }
     }
 
+    let all_synced_paths_lc: HashSet<String> = entries
+        .iter()
+        .map(|e| normalize_rel_path(&e.rel_path).to_ascii_lowercase())
+        .collect();
     let indent_unit = detect_toml_indent_unit(content);
     let mut modified = false;
 
+    // 1. Cross-section move/duplicate cleanup and optional broken-link pruning
+    let all_assigned_entries: Vec<NavEntry> =
+        grouped.values().flat_map(|v| v.iter().cloned()).collect();
+    for (sec_idx, sec) in sections.iter().enumerate() {
+        let section_name = format_section_display(&sec.meta.display_path);
+        let assigned_here: HashSet<String> = grouped
+            .get(&sec_idx)
+            .map(|v| {
+                v.iter()
+                    .map(|e| normalize_rel_path(&e.rel_path).to_ascii_lowercase())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let other_entries: Vec<NavEntry> = all_assigned_entries
+            .iter()
+            .filter(|e| {
+                !assigned_here.contains(&normalize_rel_path(&e.rel_path).to_ascii_lowercase())
+            })
+            .cloned()
+            .collect();
+        match sec.root {
+            TomlNavRoot::ProjectArrayOfTablesRoot | TomlNavRoot::TopArrayOfTablesRoot => {
+                let under_project = matches!(sec.root, TomlNavRoot::ProjectArrayOfTablesRoot);
+                let aot = if under_project {
+                    doc.get_mut("project")
+                        .and_then(|p| p.as_table_like_mut())
+                        .and_then(|p| p.get_mut("nav"))
+                        .and_then(|n| n.as_array_of_tables_mut())
+                } else {
+                    doc.get_mut("nav").and_then(|n| n.as_array_of_tables_mut())
+                };
+                if let Some(aot) = aot {
+                    let mut idx = 0;
+                    while idx < aot.len() {
+                        let remove = aot.get(idx).and_then(|t| {
+                            if t.len() == 1
+                                && let Some((k, item)) = t.iter().next()
+                                && let Some(p) = item.as_str()
+                            {
+                                let rel_path = normalize_rel_path(p);
+                                return should_remove_stale_or_broken(
+                                    k,
+                                    &rel_path,
+                                    other_entries.is_empty(),
+                                    &other_entries,
+                                    &all_synced_paths_lc,
+                                    prune_docs_root,
+                                )
+                                .then(|| (k.to_string(), rel_path));
+                            }
+                            None
+                        });
+                        if let Some((title, rel_path)) = remove {
+                            aot.remove(idx);
+                            report.changes.push(NavChange {
+                                section: "(root)".to_string(),
+                                title,
+                                rel_path,
+                                kind: NavActionKind::Removed,
+                            });
+                            modified = true;
+                        } else {
+                            idx += 1;
+                        }
+                    }
+                }
+            }
+            _ => {
+                if let Some(arr) = resolve_toml_array_mut(&mut doc, sec)
+                    && prune_toml_array_leaves(
+                        arr,
+                        &section_name,
+                        &other_entries,
+                        &all_synced_paths_lc,
+                        prune_docs_root,
+                        other_entries.is_empty(),
+                        &mut report.changes,
+                    )
+                {
+                    modified = true;
+                }
+            }
+        }
+    }
+
+    // 2. Apply additions, updates, deduplication, and sorting
     for (sec_idx, sec_entries) in grouped {
         let sec = &sections[sec_idx];
         let section_name = format_section_display(&sec.meta.display_path);
@@ -1931,11 +2328,151 @@ fn render_yaml_items(items: &[YamlNavItem], out: &mut Vec<String>) {
     }
 }
 
+fn collect_yaml_leaf_locations(
+    items: &[YamlNavItem],
+    path_prefix: &mut Vec<String>,
+    out: &mut Vec<NavEntryLocation>,
+) {
+    let section_name = if path_prefix.is_empty() {
+        "(root)".to_string()
+    } else {
+        path_prefix.join(" > ")
+    };
+    for item in items {
+        match item {
+            YamlNavItem::Leaf { title, path, .. } => {
+                out.push(NavEntryLocation {
+                    section: section_name.clone(),
+                    title: title.clone(),
+                    rel_path: normalize_rel_path(path),
+                });
+            }
+            YamlNavItem::BareLeaf { path, .. } => {
+                out.push(NavEntryLocation {
+                    section: section_name.clone(),
+                    title: String::new(),
+                    rel_path: normalize_rel_path(path),
+                });
+            }
+            YamlNavItem::Section {
+                title, children, ..
+            } => {
+                path_prefix.push(title.clone());
+                collect_yaml_leaf_locations(children, path_prefix, out);
+                path_prefix.pop();
+            }
+            YamlNavItem::Raw(_) => {}
+        }
+    }
+}
+
+fn prune_yaml_items(
+    items: &mut Vec<YamlNavItem>,
+    cur_path: &mut Vec<String>,
+    assigned_by_path: &BTreeMap<Vec<String>, HashSet<String>>,
+    all_assigned_entries: &[NavEntry],
+    all_synced_paths_lc: &HashSet<String>,
+    prune_docs_root: Option<&Path>,
+    changes: &mut Vec<NavChange>,
+) -> bool {
+    let section_name = if cur_path.is_empty() {
+        "(root)".to_string()
+    } else {
+        cur_path.join(" > ")
+    };
+    let assigned_here = assigned_by_path.get(cur_path);
+    let other_entries: Vec<NavEntry> = all_assigned_entries
+        .iter()
+        .filter(|e| {
+            let lc = normalize_rel_path(&e.rel_path).to_ascii_lowercase();
+            assigned_here.is_none_or(|set| !set.contains(&lc))
+        })
+        .cloned()
+        .collect();
+
+    let mut modified = false;
+    let mut kept = Vec::with_capacity(items.len());
+    for item in items.drain(..) {
+        match item {
+            YamlNavItem::Leaf {
+                indent,
+                title,
+                path,
+                raw_line,
+            } => {
+                let norm = normalize_rel_path(&path);
+                if should_remove_stale_or_broken(
+                    &title,
+                    &norm,
+                    other_entries.is_empty(),
+                    &other_entries,
+                    all_synced_paths_lc,
+                    prune_docs_root,
+                ) {
+                    changes.push(NavChange {
+                        section: section_name.clone(),
+                        title,
+                        rel_path: norm,
+                        kind: NavActionKind::Removed,
+                    });
+                    modified = true;
+                    continue;
+                }
+                kept.push(YamlNavItem::Leaf {
+                    indent,
+                    title,
+                    path,
+                    raw_line,
+                });
+            }
+            YamlNavItem::Section {
+                indent,
+                title,
+                header_line,
+                was_inline_empty,
+                mut children,
+            } => {
+                cur_path.push(title.clone());
+                if prune_yaml_items(
+                    &mut children,
+                    cur_path,
+                    assigned_by_path,
+                    all_assigned_entries,
+                    all_synced_paths_lc,
+                    prune_docs_root,
+                    changes,
+                ) {
+                    modified = true;
+                }
+                cur_path.pop();
+                kept.push(YamlNavItem::Section {
+                    indent,
+                    title,
+                    header_line,
+                    was_inline_empty,
+                    children,
+                });
+            }
+            other => kept.push(other),
+        }
+    }
+    *items = kept;
+    modified
+}
+
 /// Sync `entries` into a MkDocs YAML document string while preserving comments, formatting,
 /// and non-standard YAML tags (e.g. `!!python/name:...`) outside `nav:`.
 pub fn sync_yaml_nav_str(
     content: &str,
     entries: &[NavEntry],
+) -> Result<(String, NavSyncReport), String> {
+    sync_yaml_nav_str_with_options(content, entries, None)
+}
+
+fn sync_yaml_nav_str_with_options(
+    content: &str,
+    entries: &[NavEntry],
+    prune_docs_root: Option<&Path>,
 ) -> Result<(String, NavSyncReport), String> {
     let mut parsed = parse_yaml_nav_doc(content)?;
     let mut sections = Vec::new();
@@ -1951,7 +2488,31 @@ pub fn sync_yaml_nav_str(
         }
     }
 
-    let mut modified = false;
+    let all_synced_paths_lc: HashSet<String> = entries
+        .iter()
+        .map(|e| normalize_rel_path(&e.rel_path).to_ascii_lowercase())
+        .collect();
+    let all_assigned_entries: Vec<NavEntry> =
+        grouped.values().flat_map(|v| v.iter().cloned()).collect();
+    let mut assigned_by_path: BTreeMap<Vec<String>, HashSet<String>> = BTreeMap::new();
+    for (sec_idx, sec_entries) in &grouped {
+        let path_key = sections[*sec_idx].display_path.clone();
+        let entry_set = assigned_by_path.entry(path_key).or_default();
+        for e in sec_entries {
+            entry_set.insert(normalize_rel_path(&e.rel_path).to_ascii_lowercase());
+        }
+    }
+
+    let mut modified = prune_yaml_items(
+        &mut parsed.items,
+        &mut Vec::new(),
+        &assigned_by_path,
+        &all_assigned_entries,
+        &all_synced_paths_lc,
+        prune_docs_root,
+        &mut report.changes,
+    );
+
     for (sec_idx, sec_entries) in grouped {
         let target_path = &sections[sec_idx].display_path;
         if apply_yaml_updates_recursive(
@@ -2287,6 +2848,8 @@ Breads = [
 
         let mut recipe = Recipe {
             steps: Vec::new(),
+            sections: Vec::new(),
+            notes: Vec::new(),
             ingredients: Vec::new(),
             cookware: Vec::new(),
             metadata: std::collections::HashMap::new(),
@@ -2328,6 +2891,110 @@ Breads = [
         assert!(real_report.modified);
         let updated = fs::read_to_string(&nav_path).unwrap();
         assert!(updated.contains("{ \"Brioche\" = \"breads/brioche.md\" },"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_cross_section_move_prune_and_audit_toml_and_yaml() {
+        let dir = std::env::temp_dir().join(format!("cook_docs_nav_wave5_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let docs = dir.join("docs");
+        fs::create_dir_all(docs.join("breads")).unwrap();
+        fs::create_dir_all(docs.join("pastries")).unwrap();
+        fs::write(docs.join("index.md"), "# Home\n").unwrap();
+        fs::write(docs.join("pastries/brioche.md"), "# Brioche\n").unwrap();
+        fs::write(docs.join("breads/sourdough.md"), "# Sourdough\n").unwrap();
+
+        // TOML nav with stale moved Brioche, broken deleted entry, and duplicate sourdough
+        let toml_path = dir.join("zensical.toml");
+        fs::write(
+            &toml_path,
+            r#"[project]
+name = "Recipes"
+docs_dir = "docs"
+nav = [
+  { "Home" = "index.md" },
+  { "Breads" = [
+    { "Brioche" = "breads/brioche.md" },
+    { "Ghost" = "breads/ghost.md" },
+    { "Sourdough" = "breads/sourdough.md" },
+  ] },
+  { "Pastries" = [
+    { "Sourdough" = "breads/sourdough.md" },
+  ] },
+  { "External" = "https://example.com" },
+]
+"#,
+        )
+        .unwrap();
+
+        let audit = audit_nav_file(
+            &toml_path,
+            &[
+                NavEntry {
+                    title: "Brioche".into(),
+                    rel_path: "pastries/brioche.md".into(),
+                },
+                NavEntry {
+                    title: "Missing".into(),
+                    rel_path: "pastries/missing.md".into(),
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(audit.broken_entries.len(), 2);
+        assert_eq!(audit.duplicate_entries.len(), 1);
+        assert_eq!(audit.missing_entries.len(), 2);
+
+        let moved_recipe = vec![NavEntry {
+            title: "Brioche".into(),
+            rel_path: "pastries/brioche.md".into(),
+        }];
+        let (synced, rep) = sync_toml_nav_str_with_options(
+            &fs::read_to_string(&toml_path).unwrap(),
+            &moved_recipe,
+            Some(&docs),
+        )
+        .unwrap();
+        assert!(rep.modified);
+        assert!(!synced.contains("breads/brioche.md"), "synced:\n{synced}");
+        assert!(!synced.contains("breads/ghost.md"), "synced:\n{synced}");
+        assert!(synced.contains("pastries/brioche.md"), "synced:\n{synced}");
+        assert!(synced.contains("index.md"), "synced:\n{synced}");
+        assert!(synced.contains("https://example.com"), "synced:\n{synced}");
+
+        // YAML equivalent check
+        let yaml_path = dir.join("mkdocs.yml");
+        fs::write(
+            &yaml_path,
+            "\
+site_name: Recipes
+docs_dir: docs
+nav:
+  - Home: index.md
+  - Breads:
+      - Brioche: breads/brioche.md
+      - Ghost: breads/ghost.md
+  - Pastries:
+      - Tart: pastries/tart.md
+",
+        )
+        .unwrap();
+        let (yaml_synced, yaml_rep) = sync_yaml_nav_str_with_options(
+            &fs::read_to_string(&yaml_path).unwrap(),
+            &moved_recipe,
+            Some(&docs),
+        )
+        .unwrap();
+        assert!(yaml_rep.modified);
+        assert!(!yaml_synced.contains("breads/brioche.md"), "{yaml_synced}");
+        assert!(!yaml_synced.contains("breads/ghost.md"), "{yaml_synced}");
+        assert!(!yaml_synced.contains("pastries/tart.md"), "{yaml_synced}");
+        assert!(yaml_synced.contains("pastries/brioche.md"), "{yaml_synced}");
+
+        let yaml_audit = audit_nav_file(&yaml_path, &moved_recipe).unwrap();
+        assert_eq!(yaml_audit.broken_entries.len(), 3);
 
         let _ = fs::remove_dir_all(&dir);
     }

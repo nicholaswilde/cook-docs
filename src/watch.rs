@@ -12,12 +12,16 @@ pub const DEFAULT_DEBOUNCE_MS: u64 = 300;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchOptions {
     pub debounce: Duration,
+    pub config_path: Option<PathBuf>,
+    pub reload_args: Option<Vec<String>>,
 }
 
 impl Default for WatchOptions {
     fn default() -> Self {
         Self {
             debounce: Duration::from_millis(DEFAULT_DEBOUNCE_MS),
+            config_path: None,
+            reload_args: None,
         }
     }
 }
@@ -28,6 +32,9 @@ pub struct WatchTargets {
     pub external_dirs: Vec<PathBuf>,
     pub exact_template_paths: Vec<PathBuf>,
     pub base_template_names: Vec<String>,
+    pub reload_all_paths: Vec<PathBuf>,
+    pub config_path: Option<PathBuf>,
+    pub ignored_dirs: Vec<PathBuf>,
 }
 
 /// Lexically collapse `.` and `..` components without touching the filesystem.
@@ -136,7 +143,84 @@ pub fn collect_watch_targets(
         external_dirs,
         exact_template_paths,
         base_template_names,
+        reload_all_paths: Vec::new(),
+        config_path: None,
+        ignored_dirs: Vec::new(),
     }
+}
+
+fn resolve_watch_file(raw: &str, cwd: &Path) -> PathBuf {
+    let p = Path::new(raw.trim());
+    if p.is_absolute() {
+        normalize_path(p)
+    } else {
+        normalize_path(&cwd.join(p))
+    }
+}
+
+fn register_external_parent(path: &Path, norm_root: &Path, external_dirs: &mut Vec<PathBuf>) {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.starts_with(norm_root)
+    {
+        push_unique(external_dirs, parent.to_path_buf());
+    }
+}
+
+/// Compute watch targets including companion images, enrichment files, and active config file.
+pub fn collect_watch_targets_for_config(
+    search_root: &Path,
+    cwd: &Path,
+    config: &Config,
+    config_path: Option<&Path>,
+) -> WatchTargets {
+    let mut targets = collect_watch_targets(search_root, cwd, &config.template_files);
+
+    for raw in [
+        config.emoji_file.as_str(),
+        config.weights_file.as_str(),
+        config.ignored_ingredients_file.as_str(),
+    ] {
+        if raw.trim().is_empty() {
+            continue;
+        }
+        let norm = resolve_watch_file(raw, cwd);
+        register_external_parent(&norm, &targets.search_root, &mut targets.external_dirs);
+        push_unique(&mut targets.reload_all_paths, norm);
+    }
+
+    if let Some(cfg_path) = config_path {
+        let norm = if cfg_path.is_absolute() {
+            normalize_path(cfg_path)
+        } else {
+            normalize_path(&cwd.join(cfg_path))
+        };
+        register_external_parent(&norm, &targets.search_root, &mut targets.external_dirs);
+        targets.config_path = Some(norm);
+    }
+
+    for raw_dir in [config.assets_dir.as_str(), config.output_dir.as_str()] {
+        if raw_dir.trim().is_empty() {
+            continue;
+        }
+        let norm_dir = resolve_watch_file(raw_dir, cwd);
+        if norm_dir != targets.search_root {
+            push_unique(&mut targets.ignored_dirs, norm_dir);
+        }
+    }
+
+    targets
+}
+
+fn is_companion_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "jpg" | "jpeg" | "png" | "webp"
+            )
+        })
 }
 
 /// Filter out read-only and access-time-only filesystem events so reading recipes never re-triggers watch.
@@ -150,18 +234,25 @@ pub fn is_relevant_event_kind(kind: &EventKind) -> bool {
     }
 }
 
-/// Return true if a changed path could affect any recipe render (`.cook` or configured template).
-/// Generated `.md` files, swap files, and `.git` paths are excluded to prevent render loops.
+/// Return true if a changed path could affect any recipe render (`.cook`, companion image,
+/// configured template, enrichment file, or active config file).
+/// Generated `.md` files, `assets_dir`/`output_dir`, swap files, and `.git` paths are excluded.
 pub fn is_candidate_path(path: &Path, targets: &WatchTargets) -> bool {
     let norm = normalize_path(path);
     if has_git_component(&norm) {
         return false;
     }
-    if targets.exact_template_paths.iter().any(|t| t == &norm) {
+    if targets.config_path.as_deref() == Some(norm.as_path())
+        || targets.reload_all_paths.iter().any(|p| p == &norm)
+        || targets.exact_template_paths.iter().any(|t| t == &norm)
+    {
         return true;
     }
+    if targets.ignored_dirs.iter().any(|d| norm.starts_with(d)) {
+        return false;
+    }
     if norm.starts_with(&targets.search_root) {
-        if norm.extension().is_some_and(|ext| ext == "cook") {
+        if norm.extension().is_some_and(|ext| ext == "cook") || is_companion_image(&norm) {
             return true;
         }
         if let Some(name) = norm.file_name().and_then(|n| n.to_str())
@@ -182,15 +273,22 @@ pub fn resolve_affected_recipes(
     let mut render_all = false;
     let mut local_template_dirs: HashSet<PathBuf> = HashSet::new();
     let mut changed_cooks: HashSet<PathBuf> = HashSet::new();
+    let mut changed_image_stems: HashSet<(PathBuf, String)> = HashSet::new();
 
     for changed in changed_paths {
         let norm = normalize_path(changed);
         if has_git_component(&norm) {
             continue;
         }
-        if targets.exact_template_paths.iter().any(|t| t == &norm) {
+        if targets.config_path.as_deref() == Some(norm.as_path())
+            || targets.reload_all_paths.iter().any(|p| p == &norm)
+            || targets.exact_template_paths.iter().any(|t| t == &norm)
+        {
             render_all = true;
             break;
+        }
+        if targets.ignored_dirs.iter().any(|d| norm.starts_with(d)) {
+            continue;
         }
         if norm.starts_with(&targets.search_root) {
             if let Some(name) = norm.file_name().and_then(|n| n.to_str())
@@ -202,6 +300,13 @@ pub fn resolve_affected_recipes(
             }
             if norm.extension().is_some_and(|ext| ext == "cook") {
                 changed_cooks.insert(norm);
+                continue;
+            }
+            if is_companion_image(&norm)
+                && let Some(parent) = norm.parent()
+                && let Some(stem) = norm.file_stem().and_then(|s| s.to_str())
+            {
+                changed_image_stems.insert((parent.to_path_buf(), stem.to_ascii_lowercase()));
             }
         }
     }
@@ -209,7 +314,8 @@ pub fn resolve_affected_recipes(
     if render_all {
         return discovered_recipes.to_vec();
     }
-    if local_template_dirs.is_empty() && changed_cooks.is_empty() {
+    if local_template_dirs.is_empty() && changed_cooks.is_empty() && changed_image_stems.is_empty()
+    {
         return Vec::new();
     }
 
@@ -217,8 +323,18 @@ pub fn resolve_affected_recipes(
         .iter()
         .filter(|recipe| {
             let norm = normalize_path(recipe);
-            changed_cooks.contains(&norm)
+            if changed_cooks.contains(&norm)
                 || local_template_dirs.iter().any(|dir| norm.starts_with(dir))
+            {
+                return true;
+            }
+            if let Some(parent) = norm.parent()
+                && let Some(stem) = norm.file_stem().and_then(|s| s.to_str())
+            {
+                return changed_image_stems
+                    .contains(&(parent.to_path_buf(), stem.to_ascii_lowercase()));
+            }
+            false
         })
         .cloned()
         .collect()
@@ -295,11 +411,17 @@ where
 
     let search_root_str = search_root.to_string_lossy().to_string();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let targets = collect_watch_targets(&search_root, &cwd, &config.template_files);
+    let mut active_config = config.clone();
+    let targets = collect_watch_targets_for_config(
+        &search_root,
+        &cwd,
+        &active_config,
+        options.config_path.as_deref(),
+    );
 
     // 1. Initial full render
     let initial_recipes =
-        crate::cook::find_recipe_file_paths(&search_root_str, &config.ignore_file);
+        crate::cook::find_recipe_file_paths(&search_root_str, &active_config.ignore_file);
     log::info!(
         "Found recipes [{}]",
         initial_recipes
@@ -308,7 +430,7 @@ where
             .collect::<Vec<_>>()
             .join(", ")
     );
-    let (ok, failed) = crate::render_recipes(&initial_recipes, config);
+    let (ok, failed) = crate::render_recipes(&initial_recipes, &active_config);
     log::info!(
         "Initial render complete: {} recipe(s) rendered ({} error(s))",
         ok,
@@ -380,7 +502,39 @@ where
 
     // 3. Debounce loop (keeps `watcher` alive until loop exits)
     process_debounced_events(&rx, options.debounce, |changed| {
-        let discovered = crate::cook::find_recipe_file_paths(&search_root_str, &config.ignore_file);
+        let config_changed = targets
+            .config_path
+            .as_deref()
+            .is_some_and(|cfg_p| changed.iter().any(|c| normalize_path(c) == cfg_p));
+        if config_changed && let Some(cfg_p) = targets.config_path.as_deref() {
+            let reloaded = if let Some(ref raw_args) = options.reload_args {
+                let refs: Vec<&str> = raw_args.iter().map(String::as_str).collect();
+                crate::config::load_action(&refs).and_then(|act| match act {
+                    crate::config::CliAction::Watch { config, .. }
+                    | crate::config::CliAction::Run(config) => Ok(config),
+                    _ => Err("Reloaded action is not a watch/run config".to_string()),
+                })
+            } else {
+                crate::config::reload_config_from_file(&active_config, cfg_p)
+            };
+            match reloaded {
+                Ok(new_cfg) => {
+                    log::info!("Configuration reloaded from {}", cfg_p.display());
+                    active_config = new_cfg;
+                }
+                Err(e) => {
+                    log::warn!(
+                        "Failed reloading configuration from {} ({}); keeping previous config",
+                        cfg_p.display(),
+                        e
+                    );
+                    return;
+                }
+            }
+        }
+
+        let discovered =
+            crate::cook::find_recipe_file_paths(&search_root_str, &active_config.ignore_file);
         let affected = resolve_affected_recipes(&changed, &targets, &discovered);
         if affected.is_empty() {
             log::debug!("Change event matched no active recipes, skipping");
@@ -390,7 +544,7 @@ where
             "Change detected; re-rendering {} recipe(s)...",
             affected.len()
         );
-        let (rendered, errors) = crate::render_recipes(&affected, config);
+        let (rendered, errors) = crate::render_recipes(&affected, &active_config);
         log::info!("Re-rendered {} recipe(s) ({} error(s))", rendered, errors);
     });
 
@@ -574,6 +728,66 @@ mod tests {
     }
 
     #[test]
+    fn test_wave5_watch_images_enrichment_config_and_ignored_dirs() {
+        let dir = TempDir::new("wave5_watch");
+        let root = dir.path().join("cook");
+        let assets = root.join("assets");
+        let out_dir = dir.path().join("docs");
+        fs::create_dir_all(&assets).unwrap();
+        fs::create_dir_all(&out_dir).unwrap();
+
+        let bagels = root.join("Bagels.cook");
+        let toast = root.join("Toast.cook");
+        let bagels_img = root.join("Bagels.jpg");
+        let assets_img = assets.join("bagels.jpg");
+        let emoji_file = dir.path().join("emoji.yaml");
+        let weights_file = dir.path().join("weights.yaml");
+        let ignored_file = dir.path().join("ignored.yaml");
+        let cfg_file = dir.path().join(".cookdocs.toml");
+
+        fs::write(&bagels, "Bake @flour{2%cups}.").unwrap();
+        fs::write(&toast, "Toast @bread{1%slice}.").unwrap();
+        fs::write(&bagels_img, b"img").unwrap();
+        fs::write(&assets_img, b"copied-img").unwrap();
+        fs::write(&emoji_file, "emoji: {}\n").unwrap();
+        fs::write(&weights_file, "flour: 120\n").unwrap();
+        fs::write(&ignored_file, "- water\n").unwrap();
+        fs::write(&cfg_file, "word_wrap = 80\n").unwrap();
+
+        let cfg = Config {
+            recipe_search_root: root.to_string_lossy().to_string(),
+            assets_dir: assets.to_string_lossy().to_string(),
+            output_dir: out_dir.to_string_lossy().to_string(),
+            emoji_file: emoji_file.to_string_lossy().to_string(),
+            weights_file: weights_file.to_string_lossy().to_string(),
+            ignored_ingredients_file: ignored_file.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+        let targets = collect_watch_targets_for_config(&root, dir.path(), &cfg, Some(&cfg_file));
+        let discovered = vec![bagels.clone(), toast.clone()];
+
+        // Companion image affects only matching recipe
+        assert!(is_candidate_path(&bagels_img, &targets));
+        assert_eq!(
+            resolve_affected_recipes(std::slice::from_ref(&bagels_img), &targets, &discovered),
+            vec![bagels.clone()]
+        );
+
+        // Copied image inside assets_dir is ignored to avoid render loops
+        assert!(!is_candidate_path(&assets_img, &targets));
+        assert!(resolve_affected_recipes(&[assets_img], &targets, &discovered).is_empty());
+
+        // Enrichment files & config file trigger full re-render
+        for trigger in [&emoji_file, &weights_file, &ignored_file, &cfg_file] {
+            assert!(is_candidate_path(trigger, &targets), "{trigger:?}");
+            assert_eq!(
+                resolve_affected_recipes(std::slice::from_ref(trigger), &targets, &discovered),
+                discovered
+            );
+        }
+    }
+
+    #[test]
     fn test_process_debounced_events_coalesces_burst_and_splits_batches() {
         let (tx, rx) = mpsc::channel();
         let (batch_tx, batch_rx) = mpsc::channel();
@@ -644,6 +858,7 @@ mod tests {
                     &cfg,
                     WatchOptions {
                         debounce: Duration::from_millis(60),
+                        ..WatchOptions::default()
                     },
                     move |stop_tx| {
                         let _ = ready_tx.send(stop_tx);
@@ -806,6 +1021,7 @@ mod tests {
                     &cfg,
                     WatchOptions {
                         debounce: Duration::from_millis(30),
+                        ..WatchOptions::default()
                     },
                     move |stop_tx| {
                         let _ = ready_tx.send(stop_tx);

@@ -9,7 +9,7 @@
 - [docs/README.md](docs/README.md): Project overview, TL;DR installation, and usage quickstart.
 - [docs/index.md](docs/index.md): Documentation site homepage.
 - [docs/about.md](docs/about.md): Motivation, workflow, and recursive mode of operation.
-- [docs/installation.md](docs/installation.md): Installation options (Homebrew, APT, Scoop, GitHub Releases, Cargo source).
+- [docs/installation.md](docs/installation.md): Installation options (Homebrew, APT, Scoop, GitHub Releases, Docker, Cargo source).
 - [docs/usage.md](docs/usage.md): CLI usage, `--merge`, `watch`, `--nav-file`, `doctor`, `self-update`, completions, man page, and `.cookdocsignore`.
 - [docs/configuration.md](docs/configuration.md): CLI flags, `.cookdocs.{toml,yaml,yml,json}` config files, enrichment schemas, `nav_file`, and `COOK_DOCS_*` env vars.
 - [docs/templates.md](docs/templates.md): Built-in Go template sections, components, helper functions, YAML frontmatter, scaling, and JSON structure.
@@ -23,14 +23,14 @@
 - [src/lib.rs](src/lib.rs): Library root exporting `config`, `cook`, `doctor`, `document`, `enrichment`, `merge`, `nav`, `types`, `update`, and `watch`.
 - [src/config.rs](src/config.rs): Configuration loader merging defaults, TOML/YAML/JSON config files (`figment`), `COOK_DOCS_*` env vars, and CLI args (`clap`).
 - [src/cook.rs](src/cook.rs): `.cook` file discovery (`.cookdocsignore` aware), output/image path resolution, category tag resolution, ingredient/cookware aggregation, AST step cross-linking, and Cooklang parsing.
-- [src/document.rs](src/document.rs): Built-in `gtmpl-ng` templates, custom template helpers (`emoji`, `titleEmoji`, `toGrams`, `linkRecipe`, `scale`, `toYaml`, `totalTime`, etc.), Markdown formatting, asset copying/WebP conversion, and output writing.
-- [src/enrichment.rs](src/enrichment.rs): Emoji mapping table, ingredient density/weights table (with `exclude_small_units_except`), and internal recipe cross-link index.
+- [src/document.rs](src/document.rs): Built-in `gtmpl-ng` templates, custom template helpers (`emoji`, `titleEmoji`, `toGrams`, `linkRecipe`, `scale`, `meta`, `toYaml`, `totalTime`, etc.), Markdown formatting, asset copying/WebP conversion, and output writing.
+- [src/enrichment.rs](src/enrichment.rs): Emoji mapping table, ingredient density/weights table (with `exclude_small_units_except`), internal recipe cross-link index, and metadata alias groups (`MetadataAliases`).
 - [src/merge.rs](src/merge.rs): Non-destructive Markdown merge (marker regions and structure-aware section/frontmatter/reference preservation).
 - [src/nav.rs](src/nav.rs): Format-preserving navigation sync for Zensical (`zensical.toml`) and MkDocs (`mkdocs.yml` / `mkdocs.yaml`).
-- [src/doctor.rs](src/doctor.rs): Config, template, output, nav file, and recipe validation (`--check-recipes`, `--only`, `--strict`, `--json`).
-- [src/watch.rs](src/watch.rs): Debounced filesystem watcher (`notify`) for automatic recipe and template re-rendering.
+- [src/doctor.rs](src/doctor.rs): Config, template, output, nav integrity, and recipe validation (`--check-recipes`, `--only`, `--strict`, `--strict-only`, `--ignore-warnings`, `--ignore-rule`, `--json` with structured `details`).
+- [src/watch.rs](src/watch.rs): Debounced filesystem watcher (`notify`) for automatic recipe, companion image, template, enrichment, and config re-rendering.
 - [src/update.rs](src/update.rs): GitHub release self-updater (`self-update` / `update`).
-- [src/types.rs](src/types.rs): Serializable data structures (`Config`, `Recipe`, `Info`, `Step`, `Ingredient`, `IngredientAmount`, `Cookware`, `Timer`).
+- [src/types.rs](src/types.rs): Serializable data structures (`Config`, `Recipe`, `Section`, `Info`, `Step`, `Ingredient`, `IngredientAmount`, `Cookware`, `Timer`).
 - [tests/integration_tests.rs](tests/integration_tests.rs): Unit and integration test suite covering path helpers, config precedence, and parsing.
 - [tests/regression_tests.rs](tests/regression_tests.rs): End-to-end CLI regression suite covering rendering, merge, enrichment, doctor, watch, assets/WebP, and nav sync.
 
@@ -40,7 +40,10 @@
 - [Taskfile.yaml](Taskfile.yaml): Task runner automation (`test`, `fmt`, `lint`, `lint:md`, `spellcheck`, `completions`, `man`, `coverage`, `dry-run`, `serve`, `dist`, `build-all`, `release`).
 - [pyproject.toml](pyproject.toml): Python environment (`zensical`) for building the static documentation site via `uv`.
 - [zensical.toml](zensical.toml): Zensical static site configuration and navigation.
+- [Dockerfile](Dockerfile): Multi-stage Debian container image with `cwebp` preinstalled (`ENTRYPOINT ["cook-docs"]`, `WORKDIR /recipes`).
+- [recipe-examples/](recipe-examples/): Sample `.cook` recipes demonstrating frontmatter, sections, notes, comments, aliases, and a custom `recipe.md.gotmpl` override.
 - [.github/workflows/ci.yaml](.github/workflows/ci.yaml): Multi-target CI workflow (`test`, `rustfmt`, `clippy`, `docs`, `yamllint`, `markdownlint`, `typos`, `coveralls`).
+- [.github/workflows/docker.yaml](.github/workflows/docker.yaml): Multi-arch container image build and GHCR/optional Docker Hub publish workflow.
 - [.github/workflows/release.yaml](.github/workflows/release.yaml): Tag-triggered multi-arch release build, `.deb` packaging, and Homebrew/Scoop/APT publication.
 
 ## Optional

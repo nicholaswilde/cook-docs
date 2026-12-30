@@ -26,6 +26,11 @@ scoop install nicholaswilde/cook-docs
 ```
 
 ```bash
+# Docker
+docker pull ghcr.io/nicholaswilde/cook-docs:latest
+```
+
+```bash
 # Cargo (from source)
 cargo install --git https://github.com/nicholaswilde/cook-docs
 ```
@@ -54,6 +59,8 @@ cook-docs watch --merge
 cook-docs doctor --check-recipes
 # Check for or install the latest GitHub release
 cook-docs self-update --check
+# Try the bundled example recipes (including a custom template override)
+cook-docs -c recipe-examples --dry-run
 ```
 
 ---

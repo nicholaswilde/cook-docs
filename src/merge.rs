@@ -1,9 +1,10 @@
+use crate::document::FenceState;
 use figment::{
     Figment,
     providers::{Format, Yaml},
 };
 use serde_json::{Map as JsonMap, Value as JsonValue};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 pub const BEGIN_MARKER: &str = "<!-- cook-docs:begin -->";
 pub const END_MARKER: &str = "<!-- cook-docs:end -->";
@@ -36,14 +37,16 @@ fn merge_marker_region(existing: &str, compiled: &str) -> Option<String> {
     let end_rel = existing[after_begin..].find(END_MARKER)?;
     let end_idx = after_begin + end_rel;
 
-    // If compiled output also contains markers, extract only its inner region to stay idempotent
+    // If compiled output also contains markers, extract only its inner region to stay idempotent.
+    // Otherwise strip leading YAML frontmatter so raw `---` blocks are never injected mid-document.
     let inner_compiled = if let Some(cb) = compiled.find(BEGIN_MARKER)
         && let Some(ce_rel) = compiled[cb + BEGIN_MARKER.len()..].find(END_MARKER)
     {
         let start = cb + BEGIN_MARKER.len();
         compiled[start..start + ce_rel].trim_matches('\n')
     } else {
-        compiled.trim_matches('\n')
+        let (_, body) = split_frontmatter(compiled);
+        body.trim_matches('\n')
     };
 
     let prefix = &existing[..after_begin];
@@ -63,7 +66,35 @@ fn merge_marker_region(existing: &str, compiled: &str) -> Option<String> {
     Some(out)
 }
 
-fn split_frontmatter(content: &str) -> (Option<JsonMap<String, JsonValue>>, &str) {
+struct Frontmatter {
+    map: JsonMap<String, JsonValue>,
+    order: Vec<String>,
+}
+
+fn extract_yaml_key_order(yaml_text: &str) -> Vec<String> {
+    let mut order = Vec::new();
+    for line in yaml_text.lines() {
+        if line.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('-') {
+            continue;
+        }
+        if let Some((raw_key, _)) = trimmed.split_once(':') {
+            let key = raw_key
+                .trim()
+                .trim_matches(|c| c == '"' || c == '\'')
+                .to_string();
+            if !key.is_empty() && !order.contains(&key) {
+                order.push(key);
+            }
+        }
+    }
+    order
+}
+
+fn split_frontmatter(content: &str) -> (Option<Frontmatter>, &str) {
     let Some(rest) = content
         .strip_prefix("---\n")
         .or_else(|| content.strip_prefix("---\r\n"))
@@ -77,13 +108,20 @@ fn split_frontmatter(content: &str) -> (Option<JsonMap<String, JsonValue>>, &str
             let yaml_text = &rest[..offset];
             let body = rest[offset + line.len()..].trim_start_matches('\n');
             if yaml_text.trim().is_empty() {
-                return (Some(JsonMap::new()), body);
+                return (
+                    Some(Frontmatter {
+                        map: JsonMap::new(),
+                        order: Vec::new(),
+                    }),
+                    body,
+                );
             }
             if let Ok(JsonValue::Object(map)) = Figment::new()
                 .merge(Yaml::string(yaml_text))
                 .extract::<JsonValue>()
             {
-                return (Some(map), body);
+                let order = extract_yaml_key_order(yaml_text);
+                return (Some(Frontmatter { map, order }), body);
             }
             return (None, content);
         }
@@ -93,60 +131,114 @@ fn split_frontmatter(content: &str) -> (Option<JsonMap<String, JsonValue>>, &str
     (None, content)
 }
 
+fn is_empty_json_value(v: &JsonValue) -> bool {
+    match v {
+        JsonValue::Null => true,
+        JsonValue::String(s) => s.trim().is_empty(),
+        _ => false,
+    }
+}
+
+fn tag_already_present(existing: &[JsonValue], candidate: &JsonValue) -> bool {
+    match candidate {
+        JsonValue::String(s) => {
+            let low = s.to_ascii_lowercase();
+            existing.iter().any(|item| match item {
+                JsonValue::String(es) => es.to_ascii_lowercase() == low,
+                _ => false,
+            })
+        }
+        _ => existing.contains(candidate),
+    }
+}
+
 fn merge_frontmatter(
-    existing: Option<JsonMap<String, JsonValue>>,
-    compiled: Option<JsonMap<String, JsonValue>>,
-) -> Option<BTreeMap<String, JsonValue>> {
+    existing: Option<Frontmatter>,
+    compiled: Option<Frontmatter>,
+) -> Option<Vec<(String, JsonValue)>> {
     if existing.is_none() && compiled.is_none() {
         return None;
     }
-    let mut merged: BTreeMap<String, JsonValue> = BTreeMap::new();
-    if let Some(ex) = existing {
-        for (k, v) in ex {
-            merged.insert(k, v);
+
+    let mut key_order: Vec<String> = Vec::new();
+    let mut push_key = |k: &str| {
+        if !key_order.iter().any(|existing_k| existing_k == k) {
+            key_order.push(k.to_string());
+        }
+    };
+
+    let (ex_map, ex_order) = existing.map(|f| (f.map, f.order)).unwrap_or_default();
+    let (co_map, co_order) = compiled.map(|f| (f.map, f.order)).unwrap_or_default();
+
+    for k in &ex_order {
+        if ex_map.contains_key(k) {
+            push_key(k);
         }
     }
-    if let Some(co) = compiled {
-        for (k, v) in co {
-            if k == "tags" {
-                let mut combined = match merged.get("tags") {
-                    Some(JsonValue::Array(arr)) => arr.clone(),
+    let mut ex_rest: Vec<&String> = ex_map.keys().collect();
+    ex_rest.sort();
+    for k in ex_rest {
+        push_key(k);
+    }
+    for k in &co_order {
+        if co_map.contains_key(k) {
+            push_key(k);
+        }
+    }
+    let mut co_rest: Vec<&String> = co_map.keys().collect();
+    co_rest.sort();
+    for k in co_rest {
+        push_key(k);
+    }
+
+    let mut merged: Vec<(String, JsonValue)> = Vec::with_capacity(key_order.len());
+    for k in key_order {
+        match (ex_map.get(&k), co_map.get(&k)) {
+            (Some(ex_val), Some(co_val)) if k == "tags" => {
+                let mut combined = match ex_val {
+                    JsonValue::Array(arr) => arr.clone(),
                     _ => Vec::new(),
                 };
-                if let JsonValue::Array(new_tags) = v {
+                if let JsonValue::Array(new_tags) = co_val {
                     for tag in new_tags {
-                        if !combined.contains(&tag) {
-                            combined.push(tag);
+                        if !tag_already_present(&combined, tag) {
+                            combined.push(tag.clone());
                         }
                     }
                 }
-                merged.insert(k, JsonValue::Array(combined));
-            } else if k == "hero" {
-                let compiled_empty = match &v {
-                    JsonValue::Null => true,
-                    JsonValue::String(s) => s.trim().is_empty(),
-                    _ => false,
-                };
-                if !compiled_empty || !merged.contains_key("hero") {
-                    merged.insert(k, v);
-                }
-            } else {
-                merged.insert(k, v);
+                merged.push((k, JsonValue::Array(combined)));
             }
+            // Preserve existing manual frontmatter values unless null or blank string
+            (Some(ex_val), Some(co_val)) => {
+                if !is_empty_json_value(ex_val) {
+                    merged.push((k, ex_val.clone()));
+                } else {
+                    merged.push((k, co_val.clone()));
+                }
+            }
+            (Some(ex_val), None) => merged.push((k, ex_val.clone())),
+            (None, Some(co_val)) => merged.push((k, co_val.clone())),
+            (None, None) => {}
         }
     }
+
     Some(merged)
 }
 
-fn format_frontmatter_yaml(map: &BTreeMap<String, JsonValue>) -> String {
-    if map.is_empty() {
+fn format_frontmatter_yaml(entries: &[(String, JsonValue)]) -> String {
+    if entries.is_empty() {
         return "---\n---\n\n".to_string();
     }
-    let gtmpl_map: HashMap<String, gtmpl_ng::Value> = map
+    let body = entries
         .iter()
-        .map(|(k, v)| (k.clone(), crate::document::json_to_gtmpl_value(v.clone())))
-        .collect();
-    let body = crate::document::format_yaml_from_gtmpl(&gtmpl_ng::Value::Map(gtmpl_map));
+        .map(|(k, v)| {
+            crate::document::format_yaml_map_entry(
+                k,
+                &crate::document::json_to_gtmpl_value(v.clone()),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     format!("---\n{body}\n---\n\n")
 }
 
@@ -209,44 +301,39 @@ fn extract_footer_defs(lines: &[String]) -> (Vec<String>, Vec<(String, String)>)
     let mut defs = Vec::new();
     let mut keep = Vec::new();
     let mut i = 0;
-    let mut in_fence = false;
+    let mut fence = FenceState::default();
 
     while i < lines.len() {
         let line = &lines[i];
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
+        if fence.feed(line) || fence.is_in_fence() {
             keep.push(line.clone());
             i += 1;
             continue;
         }
-        if !in_fence {
-            if let Some(label) = is_footnote_def(line) {
-                let mut block = vec![line.clone()];
-                i += 1;
-                while i < lines.len() {
-                    let nxt = &lines[i];
-                    let is_continuation = nxt.starts_with("    ")
-                        || nxt.starts_with('\t')
-                        || (nxt.trim().is_empty()
-                            && i + 1 < lines.len()
-                            && (lines[i + 1].starts_with("    ")
-                                || lines[i + 1].starts_with('\t')));
-                    if is_continuation {
-                        block.push(nxt.clone());
-                        i += 1;
-                    } else {
-                        break;
-                    }
+        if let Some(label) = is_footnote_def(line) {
+            let mut block = vec![line.clone()];
+            i += 1;
+            while i < lines.len() {
+                let nxt = &lines[i];
+                let is_continuation = nxt.starts_with("    ")
+                    || nxt.starts_with('\t')
+                    || (nxt.trim().is_empty()
+                        && i + 1 < lines.len()
+                        && (lines[i + 1].starts_with("    ") || lines[i + 1].starts_with('\t')));
+                if is_continuation {
+                    block.push(nxt.clone());
+                    i += 1;
+                } else {
+                    break;
                 }
-                defs.push((label, block.join("\n").trim_end().to_string()));
-                continue;
             }
-            if let Some(label) = is_ref_def(line) {
-                defs.push((label, line.trim().to_string()));
-                i += 1;
-                continue;
-            }
+            defs.push((label, block.join("\n").trim_end().to_string()));
+            continue;
+        }
+        if let Some(label) = is_ref_def(line) {
+            defs.push((label, line.trim().to_string()));
+            i += 1;
+            continue;
         }
         keep.push(line.clone());
         i += 1;
@@ -263,14 +350,12 @@ fn split_h2_sections(lines: &[String]) -> (Vec<String>, Vec<(String, Vec<String>
     let mut sections = Vec::new();
     let mut cur_heading: Option<String> = None;
     let mut cur_lines: Vec<String> = Vec::new();
-    let mut in_fence = false;
+    let mut fence = FenceState::default();
 
     for line in lines {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-        }
-        if !in_fence && line.starts_with("## ") {
+        let was_in_fence = fence.is_in_fence();
+        let toggled = fence.feed(line);
+        if !was_in_fence && !toggled && line.starts_with("## ") {
             if let Some(h) = cur_heading.take() {
                 sections.push((h, std::mem::take(&mut cur_lines)));
             } else {
@@ -304,6 +389,14 @@ fn parse_h1(line: &str) -> Option<(Option<&str>, &str)> {
         if valid_shortcode {
             let title = rest[end_colon + 2..].trim();
             return Some((Some(token), title));
+        }
+    }
+    if let Some((tok, after)) = rest.split_once(char::is_whitespace) {
+        let title = after.trim();
+        let is_unicode_emoji =
+            !tok.is_empty() && !tok.is_ascii() && tok.chars().all(|c| !c.is_alphabetic());
+        if is_unicode_emoji && !title.is_empty() {
+            return Some((Some(tok), title));
         }
     }
     Some((None, rest))
@@ -346,14 +439,9 @@ fn body_references_key(lines: &[String], key: &str) -> bool {
     if key_lower.len() <= 2 {
         return false;
     }
-    let mut in_fence = false;
+    let mut fence = FenceState::default();
     for line in lines {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
+        if fence.feed(line) || fence.is_in_fence() {
             continue;
         }
         let lower = line.to_ascii_lowercase();
@@ -368,6 +456,149 @@ fn body_references_key(lines: &[String], key: &str) -> bool {
         }
     }
     false
+}
+
+fn non_preamble_image_body_references_key(lines: &[String], key: &str) -> bool {
+    let key_lower = key.to_ascii_lowercase();
+    if key_lower.len() <= 2 {
+        return false;
+    }
+    let mut fence = FenceState::default();
+    let mut in_preamble = true;
+    for line in lines {
+        if fence.feed(line) || fence.is_in_fence() {
+            continue;
+        }
+        if in_preamble && line.starts_with("## ") {
+            in_preamble = false;
+        }
+        if in_preamble && is_image_embed(line) {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        let mut search_from = 0;
+        while let Some(rel) = lower[search_from..].find(&key_lower) {
+            let start = search_from + rel;
+            let after = &lower[start + key_lower.len()..];
+            if !after.starts_with('(') && !after.starts_with(':') {
+                return true;
+            }
+            search_from = start + key_lower.len();
+        }
+    }
+    false
+}
+
+fn allocate_unique_ref_key(old_key: &str, used_keys: &HashSet<String>) -> String {
+    if old_key.starts_with("[^") && old_key.ends_with(']') {
+        let mut n = 1usize;
+        loop {
+            let cand = format!("[^{n}]");
+            if !used_keys.contains(&cand.to_ascii_lowercase()) {
+                return cand;
+            }
+            n += 1;
+        }
+    }
+    let inner = old_key
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or("");
+    if !inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit()) {
+        let mut n = 1usize;
+        loop {
+            let cand = format!("[{n}]");
+            if !used_keys.contains(&cand.to_ascii_lowercase()) {
+                return cand;
+            }
+            n += 1;
+        }
+    }
+    let mut n = 2usize;
+    loop {
+        let cand = format!("[{inner}-{n}]");
+        if !used_keys.contains(&cand.to_ascii_lowercase()) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
+fn rewrite_ref_occurrences(lines: &mut [String], old_key: &str, new_key: &str) {
+    let key_lower = old_key.to_ascii_lowercase();
+    let key_len = old_key.len();
+    if key_len <= 2 {
+        return;
+    }
+    let mut fence = FenceState::default();
+    for line in lines.iter_mut() {
+        if fence.feed(line) || fence.is_in_fence() {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        if !lower.contains(&key_lower) {
+            continue;
+        }
+        let mut out = String::with_capacity(line.len());
+        let mut cursor = 0usize;
+        while let Some(rel) = lower[cursor..].find(&key_lower) {
+            let start = cursor + rel;
+            let end = start + key_len;
+            let after = &lower[end..];
+            out.push_str(&line[cursor..start]);
+            if !after.starts_with('(') && !after.starts_with(':') {
+                out.push_str(new_key);
+            } else {
+                out.push_str(&line[start..end]);
+            }
+            cursor = end;
+        }
+        out.push_str(&line[cursor..]);
+        *line = out;
+    }
+}
+
+fn resolve_ref_collisions(
+    ex_lines: &mut [String],
+    ex_defs: &mut [(String, String)],
+    co_defs: &[(String, String)],
+    co_has_image: bool,
+    ex_image_ref_keys: &HashSet<String>,
+) {
+    let co_def_map: HashMap<String, &str> = co_defs
+        .iter()
+        .map(|(k, b)| (k.to_ascii_lowercase(), b.trim()))
+        .collect();
+    let mut used_keys: HashSet<String> = co_defs
+        .iter()
+        .chain(ex_defs.iter())
+        .map(|(k, _)| k.to_ascii_lowercase())
+        .collect();
+
+    for (ex_key, ex_block) in ex_defs.iter_mut() {
+        let k_lower = ex_key.to_ascii_lowercase();
+        let Some(co_block) = co_def_map.get(&k_lower) else {
+            continue;
+        };
+        if ex_block.trim() == *co_block {
+            continue;
+        }
+        if co_has_image
+            && ex_image_ref_keys.contains(&k_lower)
+            && !non_preamble_image_body_references_key(ex_lines, ex_key)
+        {
+            continue;
+        }
+        let new_key = allocate_unique_ref_key(ex_key, &used_keys);
+        used_keys.insert(new_key.to_ascii_lowercase());
+        rewrite_ref_occurrences(ex_lines, ex_key, &new_key);
+        let old_prefix = format!("{ex_key}:");
+        let new_prefix = format!("{new_key}:");
+        if let Some(rest) = ex_block.strip_prefix(&old_prefix) {
+            *ex_block = format!("{new_prefix}{rest}");
+        }
+        *ex_key = new_key;
+    }
 }
 
 fn extract_urls(text: &str) -> Vec<String> {
@@ -458,9 +689,8 @@ fn is_admonition_start(line: &str) -> bool {
 }
 
 fn is_mermaid_start(line: &str) -> bool {
-    let trimmed = line.trim_start();
-    if let Some(after) = trimmed.strip_prefix("```") {
-        let lang = after.split_whitespace().next().unwrap_or("");
+    if let Some((_, _, info)) = FenceState::parse_fence(line) {
+        let lang = info.split_whitespace().next().unwrap_or("");
         return lang.eq_ignore_ascii_case("mermaid");
     }
     false
@@ -470,9 +700,33 @@ fn extract_manual_blocks(lines: &[String]) -> Vec<(String, String)> {
     let mut blocks = Vec::new();
     let mut current_heading = "__top__".to_string();
     let mut i = 0;
+    let mut fence = FenceState::default();
 
     while i < lines.len() {
         let line = &lines[i];
+        if fence.is_in_fence() {
+            fence.feed(line);
+            i += 1;
+            continue;
+        }
+        if is_mermaid_start(line) && fence.feed(line) {
+            let start = i;
+            i += 1;
+            while i < lines.len() {
+                let closed = fence.feed(&lines[i]);
+                i += 1;
+                if closed {
+                    break;
+                }
+            }
+            let block = lines[start..i].join("\n").trim_end().to_string();
+            blocks.push((current_heading.clone(), block));
+            continue;
+        }
+        if fence.feed(line) {
+            i += 1;
+            continue;
+        }
         if line.starts_with("## ") || line.starts_with("### ") {
             current_heading = line.trim().to_string();
             i += 1;
@@ -494,20 +748,6 @@ fn extract_manual_blocks(lines: &[String]) -> Vec<(String, String)> {
                 } else {
                     break;
                 }
-            }
-            let block = lines[start..i].join("\n").trim_end().to_string();
-            blocks.push((current_heading.clone(), block));
-            continue;
-        }
-
-        if is_mermaid_start(line) {
-            let start = i;
-            i += 1;
-            while i < lines.len() && !lines[i].trim_start().starts_with("```") {
-                i += 1;
-            }
-            if i < lines.len() {
-                i += 1;
             }
             let block = lines[start..i].join("\n").trim_end().to_string();
             blocks.push((current_heading.clone(), block));
@@ -538,11 +778,19 @@ fn preserve_manual_blocks(lines: Vec<String>, blocks: Vec<(String, String)>) -> 
         return lines;
     }
 
-    let existing_headings: HashSet<String> = lines
-        .iter()
-        .filter(|l| l.starts_with("## ") || l.starts_with("### "))
-        .map(|l| l.trim().to_string())
-        .collect();
+    let existing_headings: HashSet<String> = {
+        let mut set = HashSet::new();
+        let mut fence = FenceState::default();
+        for l in &lines {
+            if fence.feed(l) || fence.is_in_fence() {
+                continue;
+            }
+            if l.starts_with("## ") || l.starts_with("### ") {
+                set.insert(l.trim().to_string());
+            }
+        }
+        set
+    };
 
     let mut by_anchor: HashMap<String, Vec<String>> = HashMap::new();
     let mut fallback_before_source: Vec<String> = Vec::new();
@@ -558,9 +806,15 @@ fn preserve_manual_blocks(lines: Vec<String>, blocks: Vec<(String, String)>) -> 
     let mut out = Vec::new();
     let mut i = 0;
     let mut inserted_fallback = false;
+    let mut fence = FenceState::default();
 
     while i < lines.len() {
         let line = &lines[i];
+        if fence.feed(line) || fence.is_in_fence() {
+            out.push(line.clone());
+            i += 1;
+            continue;
+        }
         let trimmed = line.trim();
 
         if trimmed.starts_with("## ")
@@ -580,9 +834,15 @@ fn preserve_manual_blocks(lines: Vec<String>, blocks: Vec<(String, String)>) -> 
         out.push(line.clone());
         if let Some(anchor_blocks) = by_anchor.get(trimmed) {
             i += 1;
-            while i < lines.len() && !(lines[i].starts_with("## ") || lines[i].starts_with("### "))
-            {
-                out.push(lines[i].clone());
+            while i < lines.len() {
+                let nxt = &lines[i];
+                let was_in_fence = fence.is_in_fence();
+                let toggled = fence.feed(nxt);
+                if !was_in_fence && !toggled && (nxt.starts_with("## ") || nxt.starts_with("### "))
+                {
+                    break;
+                }
+                out.push(nxt.clone());
                 i += 1;
             }
             for blk in anchor_blocks {
@@ -615,6 +875,50 @@ fn has_content_tabs(lines: &[String]) -> bool {
     lines.iter().any(|l| l.trim_start().starts_with("=== \""))
 }
 
+fn extract_manual_preamble_blocks(
+    ex_preamble: &[String],
+    co_preamble_has_table: bool,
+    new_preamble: &[String],
+) -> Vec<Vec<String>> {
+    let existing_norm = collapse_ws(&new_preamble.join("\n"));
+    let mut blocks = Vec::new();
+    let mut current: Vec<String> = Vec::new();
+    let mut fence = FenceState::default();
+
+    let flush = |cur: &mut Vec<String>, out: &mut Vec<Vec<String>>| {
+        if !cur.is_empty() {
+            let norm = collapse_ws(&cur.join("\n"));
+            if !norm.is_empty() && !existing_norm.contains(&norm) {
+                out.push(std::mem::take(cur));
+            } else {
+                cur.clear();
+            }
+        }
+    };
+
+    for line in ex_preamble {
+        if fence.feed(line) || fence.is_in_fence() {
+            current.push(line.clone());
+            continue;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            flush(&mut current, &mut blocks);
+            continue;
+        }
+        if parse_h1(line).is_some()
+            || is_image_embed(line)
+            || (co_preamble_has_table && trimmed.starts_with('|'))
+        {
+            flush(&mut current, &mut blocks);
+            continue;
+        }
+        current.push(line.clone());
+    }
+    flush(&mut current, &mut blocks);
+    blocks
+}
+
 fn merge_structured(existing: &str, compiled: &str) -> String {
     let (ex_fm, ex_body) = split_frontmatter(existing);
     let (co_fm, co_body) = split_frontmatter(compiled);
@@ -623,27 +927,41 @@ fn merge_structured(existing: &str, compiled: &str) -> String {
     let ex_raw_lines: Vec<String> = ex_body.lines().map(str::to_string).collect();
     let co_raw_lines: Vec<String> = co_body.lines().map(str::to_string).collect();
 
-    let (ex_lines, ex_defs) = extract_footer_defs(&ex_raw_lines);
+    let (mut ex_lines, mut ex_defs) = extract_footer_defs(&ex_raw_lines);
     let (co_lines, co_defs) = extract_footer_defs(&co_raw_lines);
 
-    let (ex_preamble, ex_sections) = split_h2_sections(&ex_lines);
+    // Pre-scan preambles for image refs so reference-link collisions are resolved before splitting/merging
+    let (pre_ex_preamble, _) = split_h2_sections(&ex_lines);
     let (co_preamble, co_sections) = split_h2_sections(&co_lines);
+    let mut ex_image_ref_keys: HashSet<String> = HashSet::new();
+    for l in &pre_ex_preamble {
+        if is_image_embed(l)
+            && let Some(ref_key) = extract_image_ref_key(l)
+        {
+            ex_image_ref_keys.insert(ref_key.to_ascii_lowercase());
+        }
+    }
+    let co_has_image = co_preamble.iter().any(|l| is_image_embed(l));
+    resolve_ref_collisions(
+        &mut ex_lines,
+        &mut ex_defs,
+        &co_defs,
+        co_has_image,
+        &ex_image_ref_keys,
+    );
 
-    // 1. Preserve H1 emoji and image embed from existing preamble if missing in compiled
+    let (ex_preamble, ex_sections) = split_h2_sections(&ex_lines);
+
+    // 1. Preserve H1 emoji, image embed, and manual preamble prose from existing preamble
     let mut ex_h1_emoji: Option<String> = None;
     let mut ex_image_line: Option<String> = None;
-    let mut ex_image_ref_keys: HashSet<String> = HashSet::new();
     for l in &ex_preamble {
         if let Some((Some(emoji), _)) = parse_h1(l) {
             ex_h1_emoji = Some(emoji.to_string());
         } else if is_image_embed(l) {
             ex_image_line = Some(l.trim().to_string());
-            if let Some(ref_key) = extract_image_ref_key(l) {
-                ex_image_ref_keys.insert(ref_key.to_ascii_lowercase());
-            }
         }
     }
-    let co_has_image = co_preamble.iter().any(|l| is_image_embed(l));
 
     let mut new_preamble = Vec::new();
     for l in &co_preamble {
@@ -662,6 +980,28 @@ fn merge_structured(existing: &str, compiled: &str) -> String {
             continue;
         }
         new_preamble.push(l.clone());
+    }
+
+    let co_preamble_has_table = co_preamble.iter().any(|l| l.trim().starts_with('|'));
+    let manual_preamble_blocks =
+        extract_manual_preamble_blocks(&ex_preamble, co_preamble_has_table, &new_preamble);
+    if !manual_preamble_blocks.is_empty() {
+        let mut insert_at = new_preamble.len();
+        if let Some(tbl_idx) = new_preamble.iter().position(|l| l.trim().starts_with('|')) {
+            insert_at = tbl_idx;
+        }
+        let mut inserted = Vec::new();
+        for blk in manual_preamble_blocks {
+            if !inserted.is_empty() {
+                inserted.push(String::new());
+            }
+            inserted.extend(blk);
+        }
+        inserted.push(String::new());
+        if insert_at > 0 && !new_preamble[insert_at - 1].trim().is_empty() {
+            inserted.insert(0, String::new());
+        }
+        new_preamble.splice(insert_at..insert_at, inserted);
     }
 
     // 2. Partition existing sections into Source, manual tabs, and custom sections
@@ -1184,5 +1524,204 @@ Compare against [the original photo][1] for crust color.
             merged_no_img.contains("[1]: <../assets/images/old-bagels.webp>"),
             "merged:\n{merged_no_img}"
         );
+    }
+
+    #[test]
+    fn test_merge_preserves_refs_preamble_frontmatter_order_and_unicode_emoji() {
+        let existing = "\
+---
+rating: 5
+comments: false
+tags:
+  - Bread
+  - favorite
+---
+
+# 🥧 Pie
+
+A comforting homemade pie passed down in our family.
+
+## :salt: Ingredients
+
+- 2 cups flour
+
+## :link: Source
+
+- [Grandma's Pie][1]
+
+[1]: <https://example.com/pie>
+";
+
+        let compiled = "\
+---
+comments: true
+tags:
+  - bread
+  - dessert
+---
+
+# Pie
+
+![Pie][1]{ loading=lazy }
+
+| :fork_and_knife_with_plate: Serves | :timer_clock: Total Time |
+|:----------------------------------:|:-----------------------: |
+| 8 | 1 hour |
+
+## :salt: Ingredients
+
+- 2 cups all-purpose flour
+
+## :link: Source
+
+- <https://example.com/new-source>
+
+[1]: <./assets/images/pie.webp>
+";
+
+        let merged = merge_markdown(existing, compiled);
+
+        // Frontmatter: order preserved (rating -> comments -> tags), manual comments: false kept,
+        // tags deduplicated case-insensitively keeping existing casing
+        let rating_pos = merged.find("rating: 5").unwrap();
+        let comments_pos = merged.find("comments: false").unwrap();
+        let tags_pos = merged.find("tags:").unwrap();
+        assert!(
+            rating_pos < comments_pos && comments_pos < tags_pos,
+            "frontmatter order lost:\n{merged}"
+        );
+        assert!(
+            !merged.contains("comments: true"),
+            "manual comments: false was clobbered:\n{merged}"
+        );
+        assert_eq!(merged.matches("  - Bread").count(), 1);
+        assert!(
+            !merged.contains("  - bread"),
+            "case-insensitive tag dedupe failed:\n{merged}"
+        );
+        assert!(merged.contains("  - favorite"));
+        assert!(merged.contains("  - dessert"));
+
+        // Unicode H1 emoji & intro prose preserved
+        assert!(merged.contains("# 🥧 Pie"), "merged:\n{merged}");
+        assert!(
+            merged.contains("A comforting homemade pie passed down in our family."),
+            "preamble prose deleted:\n{merged}"
+        );
+
+        // Reference collision resolved: compiled hero keeps [1], Grandma's Pie renumbered to [2]
+        assert!(
+            merged.contains("![Pie][1]{ loading=lazy }"),
+            "merged:\n{merged}"
+        );
+        assert!(
+            merged.contains("[1]: <./assets/images/pie.webp>"),
+            "merged:\n{merged}"
+        );
+        assert!(
+            merged.contains("- [Grandma's Pie][2]"),
+            "source link not renumbered:\n{merged}"
+        );
+        assert!(
+            merged.contains("[2]: <https://example.com/pie>"),
+            "source def not renumbered:\n{merged}"
+        );
+
+        // Idempotent on second merge
+        let merged_again = merge_markdown(&merged, compiled);
+        assert_eq!(merged, merged_again);
+    }
+
+    #[test]
+    fn test_merge_marker_region_strips_compiled_frontmatter() {
+        let existing = "\
+---
+comments: false
+---
+# Custom Header
+
+<!-- cook-docs:begin -->
+OLD
+<!-- cook-docs:end -->
+";
+        let compiled = "\
+---
+comments: true
+tags:
+  - pie
+---
+# Pie
+
+## :salt: Ingredients
+
+- 1 apple
+";
+        let merged = merge_markdown(existing, compiled);
+        assert!(
+            merged.contains("comments: false"),
+            "existing frontmatter lost:\n{merged}"
+        );
+        assert!(
+            !merged.contains("comments: true"),
+            "compiled frontmatter leaked into marker region:\n{merged}"
+        );
+        assert_eq!(
+            merged.matches("---").count(),
+            2,
+            "unexpected frontmatter delimiters mid-document:\n{merged}"
+        );
+        assert!(merged.contains("- 1 apple"));
+    }
+
+    #[test]
+    fn test_merge_respects_code_fences_in_manual_blocks_and_sections() {
+        let existing = "\
+# Soup
+
+## :salt: Ingredients
+
+- 1 cup water
+
+## :memo: Notes
+
+```markdown
+## Fake Heading
+
+!!! note
+    inside code fence
+
+
+keep blanks
+```
+
+~~~text
+!!! tip
+    inside tilde fence
+~~~
+";
+        let compiled = "\
+# Soup
+
+## :salt: Ingredients
+
+- 2 cups water
+";
+        let merged = merge_markdown(existing, compiled);
+        assert!(
+            merged.contains(
+                "```markdown\n## Fake Heading\n\n!!! note\n    inside code fence\n\n\nkeep blanks\n```"
+            ),
+            "code fence content altered or misparsed:\n{merged}"
+        );
+        assert!(
+            merged.contains("~~~text\n!!! tip\n    inside tilde fence\n~~~"),
+            "tilde fence content altered:\n{merged}"
+        );
+        assert_eq!(
+            merged.matches("!!! note").count(),
+            1,
+            "admonition inside fence was duplicated:\n{merged}"
+        );
+        assert_eq!(merged, merge_markdown(&merged, compiled));
     }
 }

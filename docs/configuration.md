@@ -12,28 +12,33 @@ Here is a list of the supported parameters:
 | Command Line                    | Environment Variable         | Config File      | Default            | Description                                                                                      |
 |---------------------------------|------------------------------|------------------|--------------------|--------------------------------------------------------------------------------------------------|
 | -C, --config path               | COOK_DOCS_CONFIG             | N/A              | N/A                | path to configuration file (TOML, YAML, or JSON)                                                 |
-| -d, --dry-run                   | COOK_DOCS_DRY_RUN            | dry_run          | false              | don't actually render any markdown files just print to stdout                                    |
+| -d, --dry-run / --no-dry-run    | COOK_DOCS_DRY_RUN            | dry_run          | false              | don't actually render any markdown files just print to stdout (`--no-dry-run` overrides config/env) |
 | -h, --help                      | N/A                          | N/A              | N/A                | help for cook-docs                                                                               |
 | -i, --ignore-file string        | COOK_DOCS_IGNORE_FILE        | ignore_file      | .cookdocsignore    | filename to use as an ignore file to exclude recipe directories                                  |
 | -j, --jsonify                   | COOK_DOCS_JSONIFY            | jsonify          | false              | parse recipes and print raw JSON to stdout (object for one recipe, array otherwise)              |
+| --json-array                    | COOK_DOCS_JSON_ARRAY         | json_array       | false              | always emit a JSON array for `--jsonify` even when rendering one recipe                          |
+| --jobs N                        | COOK_DOCS_JOBS               | jobs             | CPU count          | maximum concurrent worker threads for rendering recipes (`>= 1`)                                 |
 | -l, --log-level string          | COOK_DOCS_LOG_LEVEL          | log_level        | info               | level of logs that should be printed, one of (trace, debug, info, warn, warning, error)          |
 | -o, --output-dir string         | COOK_DOCS_OUTPUT_DIR         | output_dir       | ""                 | custom output directory to write generated markdown documentation                                |
 | --assets-dir string             | COOK_DOCS_ASSETS_DIR         | assets_dir       | ""                 | optional directory to copy companion recipe images into (slug-named)                             |
 | --image-ext string              | COOK_DOCS_IMAGE_EXT          | image_ext        | ""                 | optional image extension override for `Info.ImageSlug` (e.g. `webp`)                             |
 | --image-ext-map pairs           | COOK_DOCS_IMAGE_EXT_MAP      | image_ext_map    | `{}`               | per-extension `src=dst` mapping for `Info.ImageSlug` (e.g. `jpg=webp,jpeg=webp`)                 |
-| --convert-images format         | COOK_DOCS_CONVERT_IMAGES     | convert_images   | ""                 | convert matching companion images into `--assets-dir` (`webp` via `cwebp`; `.png`/`.webp` kept)  |
+| --convert-images format         | COOK_DOCS_CONVERT_IMAGES     | convert_images   | ""                 | convert matching companion images into `--assets-dir` (`webp` via `cwebp`; skips up-to-date files unless `--force`; falls back to source ext on failure) |
 | --image-quality int             | COOK_DOCS_IMAGE_QUALITY      | image_quality    | 80                 | output quality (`1`–`100`) for `--convert-images`                                                |
+| --optimize-png                  | COOK_DOCS_OPTIMIZE_PNG       | optimize_png     | false              | optimize copied `.png` companion images using `oxipng` when available (skips up-to-date files)   |
 | --emoji-file path               | COOK_DOCS_EMOJI_FILE         | emoji_file       | ""                 | optional YAML/TOML/JSON file mapping ingredients, cookware, titles, and categories to emojis     |
 | N/A                             | N/A                          | emoji            | N/A                | inline ingredient, cookware, title, and category emoji mappings in `.cookdocs.{yaml,toml,json}`  |
 | --weights-file path             | COOK_DOCS_WEIGHTS_FILE       | weights_file     | ""                 | optional YAML/TOML/JSON ingredient density table for `toGrams` volume-to-weight conversion       |
 | --link-dirs strings             | COOK_DOCS_LINK_DIRS          | link_dirs        | `[]`               | comma-separated recipe subdirectories eligible for `linkRecipe` cross-linking                    |
-| --link-in-steps                 | COOK_DOCS_LINK_IN_STEPS      | link_in_steps    | false              | cross-link matching `@ingredient` AST references inside step directions                          |
+| --link-in-steps / --no-link-in-steps | COOK_DOCS_LINK_IN_STEPS | link_in_steps    | false              | cross-link matching `@ingredient` AST spans (`--no-link-in-steps` overrides config/env)          |
 | N/A                             | N/A                          | category_tags    | `{}`               | mapping of relative category directory paths to default tag lists (`Info.DefaultTags`/`Info.Tags`) |
+| N/A                             | N/A                          | metadata_aliases | built-in groups    | extra canonical metadata key aliases merged with built-in `serves`/`total_time`/`prep_time`/`cook_time` |
 | --required-metadata strings     | COOK_DOCS_REQUIRED_METADATA  | required_metadata | `[]`              | comma-separated metadata keys required by `cook-docs doctor --check-recipes`                     |
 | --ignored-ingredients-file path | COOK_DOCS_IGNORED_INGREDIENTS_FILE | ignored_ingredients_file | ""         | optional YAML/TOML/JSON list of ingredients warned on when tagged with `@` in `doctor`           |
 | N/A                             | COOK_DOCS_IGNORED_INGREDIENTS | ignored_ingredients | `[]`            | inline list of ignored ingredients (merged with `ignored_ingredients_file`)                      |
-| --nav-file path                 | COOK_DOCS_NAV_FILE           | nav_file         | ""                 | optional Zensical (`zensical.toml`) or MkDocs (`mkdocs.yml`) nav file to sync rendered recipes into |
-| --merge                         | COOK_DOCS_MERGE              | merge            | false              | non-destructively merge generated content into existing Markdown files                           |
+| --nav-file path / --no-nav-sync | COOK_DOCS_NAV_FILE           | nav_file         | ""                 | optional Zensical/MkDocs nav file to sync (`--no-nav-sync` disables config/env)                  |
+| --prune-nav                     | COOK_DOCS_PRUNE_NAV          | prune_nav        | false              | remove broken local Markdown entries from `--nav-file` during sync                               |
+| --merge / --no-merge            | COOK_DOCS_MERGE              | merge            | false              | non-destructively merge into existing Markdown (`--no-merge` overrides config/env)               |
 | --force                         | COOK_DOCS_FORCE              | N/A              | false              | force full overwrite of existing Markdown files even when `--merge` / `merge` is enabled         |
 | -c, --recipe-search-root string | COOK_DOCS_RECIPE_SEARCH_ROOT | recipe_search_root | .                | directory to search recursively within for recipes (and base root for mirrored output paths)     |
 | -t, --template-files strings    | COOK_DOCS_TEMPLATE_FILES     | template_files   | `[recipe.md.gotmpl]` | gotemplate file paths (base names walk up parent dirs to `recipe_search_root`)                   |
@@ -56,9 +61,9 @@ cook-docs -C path/to/config.toml
 
 When no explicit config path is provided, `cook-docs` looks for `.cookdocs.toml`, `.cookdocs.yaml`, `.cookdocs.yml`, or `.cookdocs.json` in the following locations (in order):
 
-- `/etc/cook-docs/`
-- `~/.config/` (resolved via the OS user home directory: `$HOME` on Unix, `%USERPROFILE%` on Windows)
 - `./`
+- `~/.config/` (resolved via the OS user home directory: `$HOME` on Unix, `%USERPROFILE%` on Windows)
+- `/etc/cook-docs/`
 
 ```toml title=".cookdocs.toml"
 assets_dir = ""
@@ -76,6 +81,7 @@ link_in_steps = false
 log_level = "info"
 merge = false
 nav_file = ""
+optimize_png = false
 output_dir = ""
 recipe_search_root = "."
 required_metadata = []
@@ -101,6 +107,7 @@ linkInSteps: false
 logLevel: info
 merge: false
 navFile: ""
+optimizePng: false
 outputDir: ""
 recipeSearchRoot: .
 requiredMetadata: []
@@ -127,6 +134,7 @@ wordWrap: 120
   "log_level": "info",
   "merge": false,
   "nav_file": "",
+  "optimize_png": false,
   "output_dir": "",
   "recipe_search_root": ".",
   "required_metadata": [],

@@ -80,8 +80,10 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | `.Info.DefaultTags`                      | Default tags resolved from `category_tags` for `.Info.Categories` (longest-prefix match) |
 | `.Info.Tags`                             | Deduplicated union of `.Info.DefaultTags` and `.Frontmatter.tags`            |
 | `.Frontmatter`                           | Structured YAML/Cooklang metadata preserving lists, booleans, numbers, and maps |
-| `.Ingredients`                           | Aggregated top-level recipe ingredients (deduplicated and summed across steps) |
+| `.Ingredients`                           | Aggregated top-level recipe ingredients (deduplicated and summed across steps, with `.Note` prep notes) |
 | `.Cookware`                              | Aggregated top-level recipe cookware (deduplicated across steps)             |
+| `.Sections`                              | Ordered Cooklang sections (`Name`, `Steps`, `Notes`) from `== Section ==` headers |
+| `.Notes`                                 | Standalone recipe notes (`> note`) collected across sections                 |
 
 ### Helper Functions
 
@@ -89,7 +91,8 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 |-------------|-------------------------------------------------------------------------------|
 | `getSource` | Formats a `source` metadata URL into a Markdown link                          |
 | `sumTimers` | Sums recipe step timers into a total duration string                          |
-| `totalTime` | Uses `total time` metadata when present, otherwise falls back to `sumTimers`  |
+| `totalTime` | Uses `total time` / `total_time` / `totaltime` metadata (via `metadata_aliases`) when present, otherwise falls back to `sumTimers` |
+| `meta`      | Resolves a canonical or aliased metadata key (`meta . "serves"`, `meta . "prep_time"`) using built-in + `[metadata_aliases]` groups |
 | `toYaml`    | Formats a structured value (list, map, or scalar) as deterministic YAML       |
 | `emoji`     | Looks up an emoji (`emoji "ingredient" .Name`, `emoji "cookware" .Name`, `emoji "title" .Info.RecipeName`, `emoji "category" "breads"`, or `emoji .Name`) |
 | `ingredientEmoji` | Looks up an ingredient emoji shortcode or Unicode glyph (or `""` if unmapped) |
@@ -188,7 +191,7 @@ When configured, the built-in `cook.ingredients` and `cook.cookware` templates a
 
 - **`ingredientEmoji` / `cookwareEmoji` / `emoji`**: Resolves names (case-insensitively, handling prep words and singular/plural variants) against `emoji_file` and inline `emoji` mappings. Returns `""` when unmapped.
 - **`titleEmoji`**: Resolves a header emoji for `cook.headerSection` (`titleEmoji .`, `titleEmoji .Info.RecipeName`, or `titleEmoji .Info.RecipeName .Info.Categories`). Returns `""` when `.Metadata.title` (or the input title) already begins with a `:shortcode:` or Unicode emoji; otherwise matches title phrases/words against `titles` then `ingredients`, falling back to `categories` via `.Info.Categories`.
-- **`toGrams`**: Uses `cooklang::Converter` to convert volumetric units (`tsp`, `tbsp`, `cup`, `fl oz`, `pt`, `qt`, `gal`, `ml`, `l`) via `weights_file`, and converts non-metric imperial mass units (`oz`, `ounce`, `ounces`, `lb`, `lbs`, `pound`, `pounds`) directly to rounded grams without requiring a `weights_file` density entry. Supports `toGrams .Amount .Name`, `toGrams .Amount.Quantity .Amount.Unit .Name`, or `toGrams .`. Honors explicit `exclude` entries, keeps `fl oz` / `fluid oz` strictly on the volumetric density lookup path, and returns `""` for already-metric mass units (`g`, `kg`, `mg`), unknown units, excluded items, or unmapped volumetric ingredients. (In the built-in `cook.ingredients` template, gram annotations are rendered when `weights_file` is configured.)
+- **`toGrams`**: Uses `cooklang::Converter` to convert volumetric units (`tsp`, `tbsp`, `cup`, `fl oz`, `pt`, `qt`, `gal`, `ml`, `l`) via `weights_file`, and converts non-metric imperial mass units (`oz`, `ounce`, `ounces`, `lb`, `lbs`, `pound`, `pounds`) directly to rounded grams without requiring a `weights_file` density entry. Supports `toGrams .Amount .Name`, `toGrams .Amount.Quantity .Amount.Unit .Name`, or `toGrams .`. Honors explicit `exclude` entries, keeps `fl oz` / `fluid oz` strictly on the volumetric density lookup path, and returns `""` for already-metric mass units (`g`, `kg`, `mg`), unknown units, excluded items, or unmapped volumetric ingredients. (The built-in `cook.ingredients` template renders imperial mass gram annotations even without `weights_file` and invokes `linkRecipe` even when `link_dirs` is empty.)
 - **`linkRecipe` & `link_in_steps`**: Looks up discovered recipes under `--recipe-search-root` (filtered by `--link-dirs` when set) and emits `[Name](relative/path.md)` using forward-slash relative paths between output Markdown files. Excludes self-links and falls back to plain `Name` when unmatched. Enable `--link-in-steps` (`link_in_steps = true`) to also cross-link AST `@ingredient` spans inside `.Steps[*].Directions` while preserving original display text/casing, skipping plain prose and already-linked spans, and keeping Markdown links unbroken during `wrap`.
 
 See [Configuration](./configuration.md) for the `emoji_file` and `weights_file` schemas.

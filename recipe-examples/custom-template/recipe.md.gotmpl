@@ -1,0 +1,16 @@
+{{ template "cook.headerSection" . }}
+
+!!! tip "Custom Template"
+    Rendered with `recipe-examples/custom-template/recipe.md.gotmpl`{{ with totalTime .Metadata .Steps }} — Total time: {{ . }}{{ end }}.
+
+{{ template "cook.tableSection" . }}
+
+{{ template "cook.ingredientsSection" . }}
+
+{{ template "cook.cookwareSection" . }}
+
+{{ template "cook.stepsSection" . }}
+
+{{ template "cook.notesSection" . }}
+
+{{ template "cook.sourceSection" . }}
