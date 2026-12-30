@@ -69,6 +69,31 @@ pub struct Config {
     #[serde(rename = "Jsonify", alias = "jsonify")]
     pub jsonify: bool,
     #[serde(
+        rename = "JsonArray",
+        alias = "json-array",
+        alias = "json_array",
+        alias = "jsonArray",
+        default
+    )]
+    pub json_array: bool,
+    #[serde(
+        rename = "Jobs",
+        alias = "jobs",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub jobs: Option<usize>,
+    #[serde(
+        rename = "MetadataAliases",
+        alias = "metadata-aliases",
+        alias = "metadata_aliases",
+        alias = "metadataAliases",
+        default,
+        deserialize_with = "deserialize_category_tags",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub metadata_aliases: BTreeMap<String, Vec<String>>,
+    #[serde(
         rename = "IgnoreFile",
         alias = "ignore-file",
         alias = "ignore_file",
@@ -153,6 +178,14 @@ pub struct Config {
         skip_serializing_if = "is_default_image_quality"
     )]
     pub image_quality: u8,
+    #[serde(
+        rename = "OptimizePng",
+        alias = "optimize-png",
+        alias = "optimize_png",
+        alias = "optimizePng",
+        default
+    )]
+    pub optimize_png: bool,
     #[serde(
         rename = "EmojiFile",
         alias = "emoji-file",
@@ -243,6 +276,14 @@ pub struct Config {
     )]
     pub nav_file: String,
     #[serde(
+        rename = "PruneNav",
+        alias = "prune-nav",
+        alias = "prune_nav",
+        alias = "pruneNav",
+        default
+    )]
+    pub prune_nav: bool,
+    #[serde(
         rename = "Merge",
         alias = "merge",
         default,
@@ -272,6 +313,9 @@ impl Default for Config {
         Self {
             dry_run: false,
             jsonify: false,
+            json_array: false,
+            jobs: None,
+            metadata_aliases: BTreeMap::new(),
             ignore_file: ".cookdocsignore".to_string(),
             recipe_search_root: ".".to_string(),
             log_level: "info".to_string(),
@@ -283,6 +327,7 @@ impl Default for Config {
             image_ext_map: BTreeMap::new(),
             convert_images: String::new(),
             image_quality: DEFAULT_IMAGE_QUALITY,
+            optimize_png: false,
             emoji_file: String::new(),
             emoji: None,
             weights_file: String::new(),
@@ -293,6 +338,7 @@ impl Default for Config {
             ignored_ingredients_file: String::new(),
             ignored_ingredients: Vec::new(),
             nav_file: String::new(),
+            prune_nav: false,
             merge: false,
             force: false,
             recipe_files: Vec::new(),
@@ -318,6 +364,8 @@ pub struct Ingredient {
     pub name: String,
     #[serde(rename = "Amount")]
     pub amount: IngredientAmount,
+    #[serde(rename = "Note", default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -383,9 +431,23 @@ pub struct Info {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Section {
+    #[serde(rename = "Name")]
+    pub name: String,
+    #[serde(rename = "Steps")]
+    pub steps: Vec<Step>,
+    #[serde(rename = "Notes", default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Recipe {
     #[serde(rename = "Steps")]
     pub steps: Vec<Step>,
+    #[serde(rename = "Sections", default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<Section>,
+    #[serde(rename = "Notes", default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     #[serde(rename = "Ingredients", default)]
     pub ingredients: Vec<Ingredient>,
     #[serde(rename = "Cookware", default)]

@@ -55,6 +55,10 @@
 # CLI: --image-quality <1-100> | Env: COOK_DOCS_IMAGE_QUALITY
 # image_quality = 80
 
+# Optimize copied .png companion images using oxipng when available (skips up-to-date files unless --force is set).
+# CLI: --optimize-png | Env: COOK_DOCS_OPTIMIZE_PNG
+# optimize_png = false
+
 # Do not write any Markdown files to disk; print rendered output to stdout instead.
 # CLI: -d, --dry-run | Env: COOK_DOCS_DRY_RUN
 # dry_run = false
@@ -62,6 +66,14 @@
 # Parse recipes and print them in JSON format without rendering Markdown files.
 # CLI: -j, --jsonify | Env: COOK_DOCS_JSONIFY
 # jsonify = false
+
+# Always emit a JSON array for --jsonify even when rendering a single recipe.
+# CLI: --json-array | Env: COOK_DOCS_JSON_ARRAY
+# json_array = false
+
+# Maximum concurrent worker threads when rendering recipes (defaults to CPU count).
+# CLI: --jobs <N> | Env: COOK_DOCS_JOBS
+# jobs = 4
 
 # Non-destructively merge generated content into existing Markdown files,
 # preserving manual frontmatter, custom sections, admonitions, Mermaid diagrams, and tabs.
@@ -73,6 +85,10 @@
 # to automatically sync rendered recipes into (sorted alphabetically and deduplicated).
 # CLI: --nav-file <PATH> | Env: COOK_DOCS_NAV_FILE
 # nav_file = ""
+
+# Remove broken local Markdown entries from nav_file during sync.
+# CLI: --prune-nav | Env: COOK_DOCS_PRUNE_NAV
+# prune_nav = false
 
 # -----------------------------------------------------------------------------
 # Templates & Formatting
@@ -117,6 +133,10 @@
 # (compatible with Cooklang config/ignored_ingredients.yaml; checked by `cook-docs doctor --check-recipes`).
 # CLI: --ignored-ingredients-file <PATH> | Env: COOK_DOCS_IGNORED_INGREDIENTS_FILE
 # ignored_ingredients_file = ""
+
+# Optional metadata key alias extensions (merged with built-in groups: serves, total_time, prep_time, cook_time).
+# [metadata_aliases]
+# serves = ["yield", "portion"]
 
 # Optional inline list of ignored ingredients (merged with ignored_ingredients_file when both are set).
 # Env: COOK_DOCS_IGNORED_INGREDIENTS (comma-separated)

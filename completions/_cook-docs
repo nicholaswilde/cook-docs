@@ -17,6 +17,7 @@ _cook-docs() {
     _arguments "${_arguments_options[@]}" : \
 '-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
 '-i+[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
 '--ignore-file=[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
 '-c+[directory to search recursively within for recipes (default ".")]: :_default' \
@@ -45,10 +46,17 @@ _cook-docs() {
 '--version[version for cook-docs]' \
 '-d[don'\''t actually render any markdown files just print to stdout passed]' \
 '--dry-run[don'\''t actually render any markdown files just print to stdout passed]' \
+'(-d --dry-run)--no-dry-run[override dry_run = true from config/env and write markdown files]' \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
+'--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
+'(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
+'(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
+'--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
 '--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
+'(--merge)--no-merge[disable merge mode configured in config file or environment]' \
 '--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
 '--watch[watch recipes and templates and re-render automatically on changes]' \
 '-h[Print help]' \
@@ -68,6 +76,7 @@ _arguments "${_arguments_options[@]}" : \
 '--debounce=[debounce delay in milliseconds for watch mode (default 300)]:MS:_default' \
 '-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
 '-i+[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
 '--ignore-file=[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
 '-c+[directory to search recursively within for recipes (default ".")]: :_default' \
@@ -93,10 +102,17 @@ _arguments "${_arguments_options[@]}" : \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
 '-d[don'\''t actually render any markdown files just print to stdout passed]' \
 '--dry-run[don'\''t actually render any markdown files just print to stdout passed]' \
+'(-d --dry-run)--no-dry-run[override dry_run = true from config/env and write markdown files]' \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
+'--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
+'(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
+'(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
+'--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
 '--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
+'(--merge)--no-merge[disable merge mode configured in config file or environment]' \
 '--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
 '-h[Print help]' \
 '--help[Print help]' \
@@ -106,6 +122,7 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 '-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
 '-i+[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
 '--ignore-file=[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
 '-c+[directory to search recursively within for recipes (default ".")]: :_default' \
@@ -131,10 +148,17 @@ _arguments "${_arguments_options[@]}" : \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
 '-d[don'\''t actually render any markdown files just print to stdout passed]' \
 '--dry-run[don'\''t actually render any markdown files just print to stdout passed]' \
+'(-d --dry-run)--no-dry-run[override dry_run = true from config/env and write markdown files]' \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
+'--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
+'(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
+'(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
+'--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
 '--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
+'(--merge)--no-merge[disable merge mode configured in config file or environment]' \
 '--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
 '-h[Print help]' \
 '--help[Print help]' \
@@ -145,6 +169,7 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 '-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
 '-i+[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
 '--ignore-file=[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
 '-c+[directory to search recursively within for recipes (default ".")]: :_default' \
@@ -170,10 +195,17 @@ _arguments "${_arguments_options[@]}" : \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
 '-d[don'\''t actually render any markdown files just print to stdout passed]' \
 '--dry-run[don'\''t actually render any markdown files just print to stdout passed]' \
+'(-d --dry-run)--no-dry-run[override dry_run = true from config/env and write markdown files]' \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
+'--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
+'(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
+'(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
+'--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
 '--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
+'(--merge)--no-merge[disable merge mode configured in config file or environment]' \
 '--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
 '-h[Print help]' \
 '--help[Print help]' \
@@ -181,9 +213,12 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (doctor)
 _arguments "${_arguments_options[@]}" : \
-'*--only=[Comma-separated recipe check categories to run (syntax,images,metadata,emojis,ignored)]:CATEGORIES:_default' \
+'*--only=[Comma-separated recipe check categories to run (syntax,images,metadata,emojis,ignored,nav)]:CATEGORIES:_default' \
+'*--ignore-rule=[Comma-separated rule or category names to ignore (e.g. deprecated_metadata_syntax)]:RULES:_default' \
+'*--strict-only=[Comma-separated categories whose warnings fail health (syntax,images,metadata,emojis,ignored,nav)]:CATEGORIES:_default' \
 '-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
 '-i+[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
 '--ignore-file=[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
 '-c+[directory to search recursively within for recipes (default ".")]: :_default' \
@@ -210,12 +245,20 @@ _arguments "${_arguments_options[@]}" : \
 '--json[Output doctor report in JSON format]' \
 '--check-recipes[Validate recipe syntax, companion images, required metadata, emoji mappings, and ignored ingredients]' \
 '--strict[Treat warnings as unhealthy and exit non-zero]' \
+'--ignore-warnings[Suppress warning checks from output and health evaluation]' \
 '-d[don'\''t actually render any markdown files just print to stdout passed]' \
 '--dry-run[don'\''t actually render any markdown files just print to stdout passed]' \
+'(-d --dry-run)--no-dry-run[override dry_run = true from config/env and write markdown files]' \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
+'--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
+'(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
+'(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
+'--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
 '--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
+'(--merge)--no-merge[disable merge mode configured in config file or environment]' \
 '--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
 '-h[Print help]' \
 '--help[Print help]' \
@@ -227,6 +270,7 @@ _arguments "${_arguments_options[@]}" : \
 '--version=[Target a specific release version or tag (e.g. 0.9.1 or v0.9.1)]:VERSION:_default' \
 '-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
 '-i+[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
 '--ignore-file=[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
 '-c+[directory to search recursively within for recipes (default ".")]: :_default' \
@@ -255,10 +299,17 @@ _arguments "${_arguments_options[@]}" : \
 '--yes[Skip confirmation prompt before installing]' \
 '-d[don'\''t actually render any markdown files just print to stdout passed]' \
 '--dry-run[don'\''t actually render any markdown files just print to stdout passed]' \
+'(-d --dry-run)--no-dry-run[override dry_run = true from config/env and write markdown files]' \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
+'--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
+'(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
+'(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
+'--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
 '--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
+'(--merge)--no-merge[disable merge mode configured in config file or environment]' \
 '--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
 '-h[Print help]' \
 '--help[Print help]' \

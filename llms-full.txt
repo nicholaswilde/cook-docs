@@ -37,6 +37,8 @@
 ```text
 cook-docs/
 ├── Cargo.toml                  # Rust Edition 2024 manifest
+├── Dockerfile                  # Multi-stage Debian runtime image (with cwebp)
+├── .dockerignore               # Excludes non-build files from Docker context
 ├── build.rs                    # Injects PROJECT_VERSION from git describe / Cargo version
 ├── Taskfile.yaml               # go-task automation (test, fmt, lint, completions, man, dist, release)
 ├── pyproject.toml              # Zensical docs Python deps (managed with uv)
@@ -62,6 +64,7 @@ cook-docs/
 │   ├── integration_tests.rs    # Unit & integration tests
 │   └── regression_tests.rs     # End-to-end CLI regression suite
 ├── testdata/                   # Sample .cook recipe, image, and .gotmpl template
+├── recipe-examples/            # Example recipes and custom-template/ override
 └── docs/                       # Zensical documentation site sources
 ```
 
@@ -91,6 +94,14 @@ sudo apt update && sudo apt install cook-docs
 # Scoop (Windows)
 scoop bucket add nicholaswilde https://github.com/nicholaswilde/scoop-bucket.git
 scoop install nicholaswilde/cook-docs
+```
+
+### Docker
+
+Multi-arch images (`linux/amd64`, `linux/arm64`) are published to `ghcr.io/nicholaswilde/cook-docs` with `cwebp` preinstalled (`WORKDIR /recipes`, `ENTRYPOINT ["cook-docs"]`):
+
+```bash
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/recipes" ghcr.io/nicholaswilde/cook-docs
 ```
 
 ### Build or Install from Source
@@ -129,8 +140,9 @@ Precedence order (highest to lowest): **CLI Flags** > **Environment Variables (`
 | `--assets-dir <DIR>` | `COOK_DOCS_ASSETS_DIR` | `assets_dir` | `""` | Copy companion images (slug-named) into directory |
 | `--image-ext <EXT>` | `COOK_DOCS_IMAGE_EXT` | `image_ext` | `""` | Unconditional extension override for `Info.ImageSlug` |
 | `--image-ext-map <PAIRS>` | `COOK_DOCS_IMAGE_EXT_MAP` | `image_ext_map` | `{}` | Per-extension `src=dst` map for `Info.ImageSlug` (e.g. `jpg=webp,jpeg=webp`) |
-| `--convert-images <FORMAT>` | `COOK_DOCS_CONVERT_IMAGES` | `convert_images` | `""` | Convert matching assets on copy (`webp` via `cwebp`; `.png`/`.webp` kept) |
+| `--convert-images <FORMAT>` | `COOK_DOCS_CONVERT_IMAGES` | `convert_images` | `""` | Convert matching assets on copy (`webp` via `cwebp`; skips up-to-date files unless `--force`; falls back to source ext on failure) |
 | `--image-quality <1-100>` | `COOK_DOCS_IMAGE_QUALITY` | `image_quality` | `80` | Quality setting for `--convert-images` |
+| `--optimize-png` | `COOK_DOCS_OPTIMIZE_PNG` | `optimize_png` | `false` | Optimize copied `.png` assets via `oxipng` when available (skips up-to-date files) |
 | `--emoji-file <PATH>` | `COOK_DOCS_EMOJI_FILE` | `emoji_file` | `""` | YAML/TOML/JSON ingredient, cookware, title, and category emoji mappings |
 | N/A | N/A | `emoji` | N/A | Inline emoji mappings in `.cookdocs.{toml,yaml,json}` |
 | `--weights-file <PATH>` | `COOK_DOCS_WEIGHTS_FILE` | `weights_file` | `""` | YAML/TOML/JSON ingredient density table for `toGrams` (supports `exclude`, `exclude_small_units`, `exclude_small_units_except`) |
@@ -141,6 +153,7 @@ Precedence order (highest to lowest): **CLI Flags** > **Environment Variables (`
 | `--ignored-ingredients-file <PATH>` | `COOK_DOCS_IGNORED_INGREDIENTS_FILE` | `ignored_ingredients_file` | `""` | Ingredients warned on when tagged with `@` in `doctor` |
 | N/A | `COOK_DOCS_IGNORED_INGREDIENTS` | `ignored_ingredients` | `[]` | Inline list of ignored ingredients (merged with file) |
 | `--nav-file <PATH>` | `COOK_DOCS_NAV_FILE` | `nav_file` | `""` | Zensical (`zensical.toml`) or MkDocs (`mkdocs.yml`) nav file to sync |
+| `--prune-nav` | `COOK_DOCS_PRUNE_NAV` | `prune_nav` | `false` | Remove broken local Markdown entries from `nav_file` during sync |
 | `--merge` | `COOK_DOCS_MERGE` | `merge` | `false` | Non-destructively merge into existing Markdown files |
 | `--force` | `COOK_DOCS_FORCE` | N/A | `false` | Force full overwrite even when `merge = true` |
 | `-t, --template-files <PATHS>` | `COOK_DOCS_TEMPLATE_FILES` | `template_files` | `["recipe.md.gotmpl"]` | Comma-separated Go template paths |
@@ -149,16 +162,16 @@ Precedence order (highest to lowest): **CLI Flags** > **Environment Variables (`
 
 ### Config File Discovery Order
 
-Auto-discovered (unless `-C/--config` or `COOK_DOCS_CONFIG` is given) in order: `/etc/cook-docs/`, `~/.config/`, `./` for `.cookdocs.toml`, `.cookdocs.yaml`, `.cookdocs.yml`, or `.cookdocs.json`. Keys accept `snake_case`, `kebab-case`, and `camelCase`.
+Auto-discovered (unless `-C/--config` or `COOK_DOCS_CONFIG` is given) in order: `./`, `~/.config/`, `/etc/cook-docs/` for `.cookdocs.toml`, `.cookdocs.yaml`, `.cookdocs.yml`, or `.cookdocs.json`. Keys accept `snake_case`, `kebab-case`, and `camelCase`.
 
 ---
 
 ## Merge Mode, Navigation Sync, Watch & Doctor
 
 - **Non-Destructive Merge (`--merge` / `--force`)**: Replaces content inside `<!-- cook-docs:begin -->` ... `<!-- cook-docs:end -->` markers when present; otherwise performs structure-aware merge preserving YAML frontmatter keys/tags, H1 emojis, manual images (dropping orphaned reference links), custom `##` sections, tabs, `## Source` bullets, admonitions, Mermaid blocks, and footnotes.
-- **Navigation Sync (`--nav-file`)**: Updates Zensical `zensical.toml` (`[[project.nav]]` or `[project] nav = [...]`) via `toml_edit` and MkDocs `mkdocs.yml`/`mkdocs.yaml` (`nav:`) while preserving comments, formatting, and YAML tags (`!!python/name:...`). Matches most-specific category/subcategory, preserves nested sub-sections and `index.md`, deduplicates entries, sorts leaves alphabetically, and respects `--dry-run`.
-- **Watch Mode (`cook-docs watch`)**: Debounces `.cook` and template edits (`--debounce`, default `300ms`), re-renders only affected recipes, and syncs `--nav-file` automatically.
-- **Doctor (`cook-docs doctor`)**: Checks config validity, search root, ignore file, templates, output writability, emoji/weights/ignored/nav files, `cwebp` availability, and (with `--check-recipes` / `--only`) recipe syntax, companion images, required metadata, unmapped emojis, and ignored `@` ingredients.
+- **Navigation Sync (`--nav-file` / `--prune-nav`)**: Updates Zensical `zensical.toml` (`[[project.nav]]` or `[project] nav = [...]`) via `toml_edit` and MkDocs `mkdocs.yml`/`mkdocs.yaml` (`nav:`) while preserving comments, formatting, and YAML tags (`!!python/name:...`). Matches most-specific category/subcategory, cleans up stale cross-section moves, optionally prunes broken local links (`--prune-nav`), preserves nested sub-sections and `index.md`, deduplicates entries, sorts leaves alphabetically, and respects `--dry-run`.
+- **Watch Mode (`cook-docs watch`)**: Debounces `.cook`, companion image (`.jpg`/`.jpeg`/`.png`/`.webp`), template, enrichment (`emoji_file`, `weights_file`, `ignored_ingredients_file`), and active config edits (`--debounce`, default `300ms`), reloads settings safely on config change, excludes `assets_dir`/`output_dir`, re-renders affected recipes, and syncs `--nav-file` automatically.
+- **Doctor (`cook-docs doctor`)**: Checks config validity, search root, ignore file, templates, output writability, emoji/weights/ignored/nav files, `cwebp` availability, and (with `--check-recipes` / `--only syntax,images,metadata,emojis,ignored,nav`) recipe syntax, companion images, required metadata, unmapped emojis, ignored `@` ingredients, and nav integrity (broken/duplicate/missing). Emits structured `details` in `--json` and supports `--ignore-warnings`, `--ignore-rule`, and `--strict-only`.
 
 ---
 
@@ -171,22 +184,23 @@ Auto-discovered (unless `-C/--config` or `COOK_DOCS_CONFIG` is given) in order: 
 
 ### Built-in Named Templates
 
-- **Sections:** `cook.headerSection`, `cook.imageSection`, `cook.lazyImageSection`, `cook.tableSection`, `cook.ingredientsSection`, `cook.cookwareSection` (auto-omitted when empty), `cook.stepsSection`, `cook.stepsWithQuotedCommentsSection`, `cook.stepsWithAdmonishedCommentsSection`, `cook.sourceSection`, `cook.commentsSection`, `cook.metadataSection`.
-- **Components:** `cook.ingredientsHeader`, `cook.ingredients`, `cook.cookwareHeader`, `cook.cookware`, `cook.stepsHeader`, `cook.steps`, `cook.stepsWithQuotedCommentsHeader`, `cook.stepsWithQuotedComments`, `cook.stepsWithAdmonishedCommentsHeader`, `cook.stepsWithAdmonishedComments`, `cook.sourceHeader`, `cook.source`, `cook.metadataHeader`, `cook.metadata`, `cook.commentsHeader`, `cook.comments`.
+- **Sections:** `cook.headerSection`, `cook.imageSection`, `cook.lazyImageSection`, `cook.tableSection`, `cook.ingredientsSection`, `cook.cookwareSection` (auto-omitted when empty), `cook.stepsSection` (renders named `Sections`), `cook.notesSection` (auto-omitted when empty), `cook.stepsWithQuotedCommentsSection`, `cook.stepsWithAdmonishedCommentsSection`, `cook.sourceSection`, `cook.commentsSection`, `cook.metadataSection`.
+- **Components:** `cook.ingredientsHeader`, `cook.ingredients` (includes `.Note` prep notes), `cook.cookwareHeader`, `cook.cookware`, `cook.stepsHeader`, `cook.steps`, `cook.notesHeader`, `cook.notes`, `cook.stepsWithQuotedCommentsHeader`, `cook.stepsWithQuotedComments`, `cook.stepsWithAdmonishedCommentsHeader`, `cook.stepsWithAdmonishedComments`, `cook.sourceHeader`, `cook.source`, `cook.metadataHeader`, `cook.metadata`, `cook.commentsHeader`, `cook.comments`.
 
 ### Registered Template Functions
 
-`getSource`, `sumTimers`, `totalTime`, `toYaml`, `emoji`, `ingredientEmoji`, `cookwareEmoji`, `titleEmoji`, `toGrams`, `linkRecipe`, `scale`, `lower`, `replace`, `round`, `add1`, `wrap`, `indent`.
+`getSource`, `sumTimers`, `totalTime`, `meta`, `toYaml`, `emoji`, `ingredientEmoji`, `cookwareEmoji`, `titleEmoji`, `toGrams`, `linkRecipe`, `scale`, `lower`, `replace`, `round`, `add1`, `wrap`, `indent`.
 
 ---
 
 ## Recipe Data Model & JSON Output
 
-`cook-docs --jsonify` outputs `Recipe` (`Steps`, `Ingredients`, `Cookware`, `Metadata`, `Frontmatter`, `Config`, `Info`):
+`cook-docs --jsonify` outputs `Recipe` (`Steps`, `Sections`, `Notes`, `Ingredients`, `Cookware`, `Metadata`, `Frontmatter`, `Config`, `Info`). Pass `--json-array` (or `COOK_DOCS_JSON_ARRAY=true`) to always emit a JSON array even for a single recipe. Negation flags `--no-dry-run`, `--no-merge`, `--no-link-in-steps`, and `--no-nav-sync` override config/env defaults, and `--jobs <N>` / `COOK_DOCS_JOBS` bounds worker threads.
 
 - **`Info`**: `RecipeName`, `RecipeSlug`, `RecipeFilePath`, `NewRecipeFilePath`, `ImageFileName`, `ImageFilePath`, `ImageSlug`, `RelRoot`, `Categories`, `DefaultTags`, `Tags`.
-- **`Ingredients` / `Cookware`**: Aggregated and deduplicated recipe-wide lists alongside per-step `Steps[*].Ingredients`, `Steps[*].Cookware`, `Steps[*].Timers`, `Steps[*].Directions`, and `Steps[*].Comments`.
-- **`Metadata` / `Frontmatter`**: Flat string map (`Metadata`) plus typed YAML/Cooklang frontmatter (`Frontmatter`).
+- **`Sections` / `Notes`**: `== Section ==` headers (`Name`, `Steps`, `Notes`) and standalone `> note` lines.
+- **`Ingredients` / `Cookware`**: Aggregated and deduplicated recipe-wide lists (with `Note` prep notes) alongside per-step `Steps[*].Ingredients`, `Steps[*].Cookware`, `Steps[*].Timers`, `Steps[*].Directions`, and `Steps[*].Comments`.
+- **`Metadata` / `Frontmatter`**: Flat string map (`Metadata`) plus typed YAML/Cooklang frontmatter (`Frontmatter`), resolved consistently via built-in and `[metadata_aliases]` groups.
 
 ---
 

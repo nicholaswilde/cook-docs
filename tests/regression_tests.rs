@@ -133,7 +133,7 @@ fn regression_testdata_golden_markdown_output() {
     let expected = "\
 # My Test Recipe
 
-![My Test Recipe](../assets/images/my-test-recipe.png){ loading=lazy }
+![My Test Recipe](./assets/images/my-test-recipe.png){ loading=lazy }
 
 | :fork_and_knife_with_plate: Serves | :timer_clock: Total Time |
 |:----------------------------------:|:-----------------------: |
@@ -154,11 +154,11 @@ fn regression_testdata_golden_markdown_output() {
 
 ## :cooking: Cookware
 
-- 1 fridge
-- 1 oven
-- 1 pizza stone
-- 1 pan
-- 1 spoon
+- fridge
+- oven
+- pizza stone
+- pan
+- spoon
 
 ## :pencil: Instructions
 
@@ -279,7 +279,7 @@ fn regression_write_markdown_default_and_output_dir() {
     let content1 = fs::read_to_string(&in_place_md).unwrap();
     assert!(content1.contains("# Apple Pie"));
     assert!(content1.contains("- 4 apples"));
-    assert!(content1.contains("- 1 dish"));
+    assert!(content1.contains("- dish"));
     assert!(content1.contains("| 8 | 30 minutes |"));
     fs::remove_file(&in_place_md).unwrap();
 
@@ -882,7 +882,7 @@ fn regression_bare_ingredient_quantity_zero_renders_some() {
         "unexpected '- some salt' in:\n{md}"
     );
     assert!(!md.contains("- 1 salt"), "unexpected '- 1 salt' in:\n{md}");
-    assert!(md.contains("- 1 bowl"), "expected '- 1 bowl' in:\n{md}");
+    assert!(md.contains("- bowl"), "expected '- bowl' in:\n{md}");
 }
 
 #[test]
@@ -2490,14 +2490,29 @@ fn regression_image_ext_map_and_convert_images_cli() {
         "stderr: {}",
         String::from_utf8_lossy(&out_conv.stderr)
     );
-    assert_eq!(
-        fs::read_to_string(dir.path().join("docs_conv/pie.md")).unwrap(),
-        "slug=pie.webp\n"
-    );
-    assert_eq!(
-        fs::read_to_string(dir.path().join("docs_conv/tart.md")).unwrap(),
-        "slug=tart.webp\n"
-    );
+    let has_cwebp = Command::new("cwebp")
+        .arg("-version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if has_cwebp {
+        assert_eq!(
+            fs::read_to_string(dir.path().join("docs_conv/pie.md")).unwrap(),
+            "slug=pie.webp\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("docs_conv/tart.md")).unwrap(),
+            "slug=tart.webp\n"
+        );
+    } else {
+        assert_eq!(
+            fs::read_to_string(dir.path().join("docs_conv/pie.md")).unwrap(),
+            "slug=pie.jpg\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("docs_conv/tart.md")).unwrap(),
+            "slug=tart.jpeg\n"
+        );
+    }
     assert_eq!(
         fs::read_to_string(dir.path().join("docs_conv/cake.md")).unwrap(),
         "slug=cake.png\n"
@@ -2515,10 +2530,6 @@ fn regression_image_ext_map_and_convert_images_cli() {
         b"webp-bytes"
     );
 
-    let has_cwebp = Command::new("cwebp")
-        .arg("-version")
-        .output()
-        .is_ok_and(|o| o.status.success());
     if has_cwebp {
         for stem in ["pie", "tart"] {
             let bytes = fs::read(dir.path().join(format!("assets_conv/{stem}.webp"))).unwrap();
@@ -2528,6 +2539,17 @@ fn regression_image_ext_map_and_convert_images_cli() {
         }
         assert!(!dir.path().join("assets_conv/pie.jpg").exists());
         assert!(!dir.path().join("assets_conv/tart.jpeg").exists());
+    } else {
+        assert_eq!(
+            fs::read(dir.path().join("assets_conv/pie.jpg")).unwrap(),
+            TINY_JPEG
+        );
+        assert_eq!(
+            fs::read(dir.path().join("assets_conv/tart.jpeg")).unwrap(),
+            TINY_JPEG
+        );
+        assert!(!dir.path().join("assets_conv/pie.webp").exists());
+        assert!(!dir.path().join("assets_conv/tart.webp").exists());
     }
 }
 
@@ -2768,5 +2790,970 @@ theme:
             .unwrap()
             .iter()
             .any(|c| c["category"] == "nav_file" && c["severity"] == "error")
+    );
+}
+
+#[test]
+fn regression_wave1_exit_nonzero_on_broken_template() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+    let dir = TempDir::new("wave1_broken_tpl");
+    let recipe = dir.path().join("Recipe.cook");
+    let bad_tpl = dir.path().join("bad.gotmpl");
+    fs::write(&recipe, "Boil @water{1%l}.\n").unwrap();
+    fs::write(&bad_tpl, "{{ if .Broken").unwrap();
+
+    let out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &dir.path().to_string_lossy(),
+            "-t",
+            "bad.gotmpl",
+            "-d",
+            &recipe.to_string_lossy(),
+        ],
+        &[],
+    );
+    assert!(
+        !out.status.success(),
+        "expected non-zero exit for broken template; stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn regression_wave1_local_config_beats_home_config() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+    let dir = TempDir::new("wave1_cfg_order");
+    let fake_home = dir.path().join("home");
+    let work_dir = dir.path().join("work");
+    fs::create_dir_all(fake_home.join(".config")).unwrap();
+    fs::create_dir_all(&work_dir).unwrap();
+
+    fs::write(fake_home.join(".config/.cookdocs.toml"), "word_wrap = 42\n").unwrap();
+    fs::write(work_dir.join(".cookdocs.toml"), "word_wrap = 77\n").unwrap();
+    fs::write(work_dir.join("Toast.cook"), "Toast @bread{1%slice}.\n").unwrap();
+
+    let mut cmd = Command::new(bin);
+    cmd.current_dir(&work_dir).args(["--dry-run", "--jsonify"]);
+    for (k, _) in std::env::vars() {
+        if k.starts_with("COOK_DOCS_") {
+            cmd.env_remove(k);
+        }
+    }
+    cmd.env_remove("HOME").env_remove("USERPROFILE");
+    #[cfg(windows)]
+    cmd.env("USERPROFILE", &fake_home);
+    #[cfg(not(windows))]
+    cmd.env("HOME", &fake_home);
+
+    let out = cmd.output().unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let parsed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(parsed["Config"]["WordWrap"], 77);
+}
+
+#[test]
+fn regression_wave1_missing_secondary_template_does_not_duplicate() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+    let dir = TempDir::new("wave1_partial_tpl");
+    let recipe = dir.path().join("Recipe.cook");
+    fs::write(&recipe, "Boil @water{1%l}.\n").unwrap();
+    fs::write(
+        dir.path().join("recipe.md.gotmpl"),
+        "# {{ .Info.RecipeName }}\n",
+    )
+    .unwrap();
+
+    let out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &dir.path().to_string_lossy(),
+            "-t",
+            "recipe.md.gotmpl,missing.gotmpl",
+            "-d",
+            &recipe.to_string_lossy(),
+        ],
+        &[],
+    );
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let heading_count = stdout.lines().filter(|l| l.starts_with("# ")).count();
+    assert_eq!(
+        heading_count, 1,
+        "expected exactly one H1 heading, got:\n{stdout}"
+    );
+}
+
+#[test]
+fn regression_wave1_invalid_word_wrap_and_bool_env_exit_nonzero() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+    let dir = TempDir::new("wave1_invalid_cfg");
+    let recipe = dir.path().join("Recipe.cook");
+    fs::write(&recipe, "Boil @water{1%l}.\n").unwrap();
+
+    let bad_wrap = run_cli(
+        bin,
+        Some(dir.path()),
+        &["--word-wrap", "notanumber", "-d", &recipe.to_string_lossy()],
+        &[],
+    );
+    assert!(!bad_wrap.status.success());
+    let wrap_stderr = String::from_utf8_lossy(&bad_wrap.stderr);
+    assert!(
+        wrap_stderr.contains("word_wrap"),
+        "expected word_wrap in stderr: {wrap_stderr}"
+    );
+
+    let bad_env = run_cli(
+        bin,
+        Some(dir.path()),
+        &["-d", &recipe.to_string_lossy()],
+        &[("COOK_DOCS_MERGE", "yes")],
+    );
+    assert!(!bad_env.status.success());
+    let env_stderr = String::from_utf8_lossy(&bad_env.stderr);
+    assert!(
+        env_stderr.contains("COOK_DOCS_MERGE"),
+        "expected COOK_DOCS_MERGE in stderr: {env_stderr}"
+    );
+}
+
+#[test]
+fn regression_wave2_merge_refs_preamble_frontmatter_and_fences() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+    let dir = TempDir::new("wave2_merge");
+    let cook_dir = dir.path().join("cook");
+    let out_dir = dir.path().join("docs");
+    fs::create_dir_all(&cook_dir).unwrap();
+    fs::create_dir_all(&out_dir).unwrap();
+
+    fs::write(
+        cook_dir.join("Pie.cook"),
+        "---\ntags:\n  - bread\n  - dessert\n---\nBake @apples{2}.\n",
+    )
+    .unwrap();
+    fs::write(
+        cook_dir.join("recipe.md.gotmpl"),
+        "---\ncomments: true\ntags:\n  - bread\n  - dessert\n---\n# {{ .Info.RecipeName }}\n\n![{{ .Info.RecipeName }}][1]{ loading=lazy }\n\n## :salt: Ingredients\n\n- 2 apples\n\n[1]: <./assets/images/pie.webp>\n",
+    )
+    .unwrap();
+    let existing_md = out_dir.join("pie.md");
+    fs::write(
+        &existing_md,
+        "---\nrating: 5\ncomments: false\ntags:\n  - Bread\n---\n\n# 🥧 Pie\n\nFamily intro note.\n\n## :salt: Ingredients\n\n- 1 apple\n\n## :memo: Notes\n\n```markdown\n!!! note\n    inside fence\n\n\nkeep blank\n```\n\n## :link: Source\n\n- [Grandma's Pie][1]\n\n[1]: <https://example.com/pie>\n",
+    )
+    .unwrap();
+
+    let out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &cook_dir.to_string_lossy(),
+            "-o",
+            &out_dir.to_string_lossy(),
+            "--merge",
+        ],
+        &[],
+    );
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let merged = fs::read_to_string(&existing_md).unwrap();
+    assert!(merged.contains("comments: false"), "merged:\n{merged}");
+    assert!(!merged.contains("comments: true"), "merged:\n{merged}");
+    assert!(
+        merged.find("rating: 5").unwrap() < merged.find("comments: false").unwrap(),
+        "merged:\n{merged}"
+    );
+    assert!(merged.contains("  - Bread"), "merged:\n{merged}");
+    assert!(!merged.contains("  - bread"), "merged:\n{merged}");
+    assert!(merged.contains("# 🥧 Pie"), "merged:\n{merged}");
+    assert!(merged.contains("Family intro note."), "merged:\n{merged}");
+    assert!(
+        merged.contains("!!! note\n    inside fence\n\n\nkeep blank"),
+        "merged:\n{merged}"
+    );
+    assert!(merged.contains("- [Grandma's Pie][2]"), "merged:\n{merged}");
+    assert!(
+        merged.contains("[2]: <https://example.com/pie>"),
+        "merged:\n{merged}"
+    );
+    assert!(
+        merged.contains("[1]: <./assets/images/pie.webp>"),
+        "merged:\n{merged}"
+    );
+}
+
+#[test]
+fn regression_wave2_corrupt_jpeg_falls_back_in_markdown_link() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+    let dir = TempDir::new("wave2_corrupt_jpg");
+    let cook_dir = dir.path().join("cook");
+    let out_dir = dir.path().join("docs");
+    let assets_dir = dir.path().join("docs/assets/images");
+    fs::create_dir_all(&cook_dir).unwrap();
+
+    fs::write(cook_dir.join("Pie.cook"), "Bake @apples{2}.\n").unwrap();
+    fs::write(cook_dir.join("Pie.jpg"), b"corrupt-jpeg-bytes").unwrap();
+    fs::write(
+        cook_dir.join("recipe.md.gotmpl"),
+        "# {{ .Info.RecipeName }}\n\n![{{ .Info.RecipeName }}](assets/images/{{ .Info.ImageSlug }})\n",
+    )
+    .unwrap();
+
+    let out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &cook_dir.to_string_lossy(),
+            "-o",
+            &out_dir.to_string_lossy(),
+            "--assets-dir",
+            &assets_dir.to_string_lossy(),
+            "--convert-images",
+            "webp",
+        ],
+        &[],
+    );
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let md = fs::read_to_string(out_dir.join("pie.md")).unwrap();
+    assert!(
+        md.contains("assets/images/pie.jpg"),
+        "expected fallback .jpg link in:\n{md}"
+    );
+    assert!(
+        !md.contains("assets/images/pie.webp"),
+        "unexpected broken .webp link in:\n{md}"
+    );
+    assert!(assets_dir.join("pie.jpg").is_file());
+    assert!(!assets_dir.join("pie.webp").exists());
+}
+
+#[test]
+fn regression_wave2_webp_mtime_skip_and_force_override() {
+    use std::time::{Duration, SystemTime};
+
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+    const TINY_JPEG: &[u8] = &[
+        0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00,
+        0x48, 0x00, 0x48, 0x00, 0x00, 0xFF, 0xDB, 0x00, 0x43, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xC0, 0x00, 0x0B, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00, 0xFF, 0xC4, 0x00,
+        0x14, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x09, 0xFF, 0xC4, 0x00, 0x14, 0x10, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xDA, 0x00, 0x08,
+        0x01, 0x01, 0x00, 0x00, 0x3F, 0x00, 0xD2, 0xCF, 0x20, 0xFF, 0xD9,
+    ];
+
+    let dir = TempDir::new("wave2_mtime_skip");
+    let cook_dir = dir.path().join("cook");
+    let out_dir = dir.path().join("docs");
+    let assets_dir = dir.path().join("docs/assets/images");
+    fs::create_dir_all(&cook_dir).unwrap();
+    fs::create_dir_all(&assets_dir).unwrap();
+
+    let t_old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let t_new = t_old + Duration::from_secs(120);
+
+    fs::write(cook_dir.join("Pie.cook"), "Bake @apples{2}.\n").unwrap();
+    let jpg_path = cook_dir.join("Pie.jpg");
+    fs::write(&jpg_path, TINY_JPEG).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&jpg_path)
+        .unwrap()
+        .set_modified(t_old)
+        .unwrap();
+
+    let webp_path = assets_dir.join("pie.webp");
+    fs::write(&webp_path, b"MARKER-UP-TO-DATE").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&webp_path)
+        .unwrap()
+        .set_modified(t_new)
+        .unwrap();
+
+    let out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &cook_dir.to_string_lossy(),
+            "-o",
+            &out_dir.to_string_lossy(),
+            "--assets-dir",
+            &assets_dir.to_string_lossy(),
+            "--convert-images",
+            "webp",
+        ],
+        &[],
+    );
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(fs::read(&webp_path).unwrap(), b"MARKER-UP-TO-DATE");
+
+    let has_cwebp = Command::new("cwebp")
+        .arg("-version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if has_cwebp {
+        let out_force = run_cli(
+            bin,
+            Some(dir.path()),
+            &[
+                "-c",
+                &cook_dir.to_string_lossy(),
+                "-o",
+                &out_dir.to_string_lossy(),
+                "--assets-dir",
+                &assets_dir.to_string_lossy(),
+                "--convert-images",
+                "webp",
+                "--force",
+            ],
+            &[],
+        );
+        assert!(
+            out_force.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out_force.stderr)
+        );
+        let forced_bytes = fs::read(&webp_path).unwrap();
+        assert!(forced_bytes.len() >= 12);
+        assert_eq!(&forced_bytes[..4], b"RIFF");
+        assert_eq!(&forced_bytes[8..12], b"WEBP");
+    }
+}
+
+#[test]
+fn regression_wave3_timers_metadata_images_ingredients_and_cookware() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+    let dir = TempDir::new("wave3_all");
+    let cook_dir = dir.path().join("cook");
+    let out_dir = dir.path().join("docs");
+    let cake_dir = cook_dir.join("desserts/cake");
+    fs::create_dir_all(&cake_dir).unwrap();
+
+    // 1. #95 & #101: ranges, fractions, seconds, abbreviations, and mixed case in timers
+    let timers_cook = cook_dir.join("Timers.cook");
+    fs::write(
+        &timers_cook,
+        "Cook for ~{5-10%minutes}, rest ~{1/3%hour}, sear ~{30%seconds}, simmer ~{10%mins}, roast ~{1%hr}, and cool ~{5%Minutes}.\n",
+    )
+    .unwrap();
+    let out_timers = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &cook_dir.to_string_lossy(),
+            "-d",
+            &timers_cook.to_string_lossy(),
+        ],
+        &[],
+    );
+    assert!(out_timers.status.success());
+    let timers_md = String::from_utf8_lossy(&out_timers.stdout);
+    assert!(
+        timers_md.contains("Cook for 5-10 minutes, rest 1/3 hour, sear 30 seconds"),
+        "timers_md:\n{timers_md}"
+    );
+    assert!(
+        !timers_md.contains("0.333333"),
+        "raw fraction float leaked:\n{timers_md}"
+    );
+    // 5 + 20 + 0.5 + 10 + 60 + 5 = 100.5 min = 1.68 hours
+    assert!(
+        timers_md.contains("1.68 hours"),
+        "expected summed total time in:\n{timers_md}"
+    );
+
+    // 2. #96: metadata and comments built-in templates emit real newlines
+    let meta_tpl = cook_dir.join("meta.gotmpl");
+    fs::write(
+        &meta_tpl,
+        "{{ template \"cook.metadataSection\" . }}\n{{ template \"cook.commentsSection\" . }}\n",
+    )
+    .unwrap();
+    let meta_cook = cook_dir.join("Meta.cook");
+    fs::write(
+        &meta_cook,
+        "---\ntitle: Test Meta\nserves: 4\n---\nBoil @water{1%l}.\n",
+    )
+    .unwrap();
+    let out_meta = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &cook_dir.to_string_lossy(),
+            "-t",
+            "meta.gotmpl",
+            "-d",
+            &meta_cook.to_string_lossy(),
+        ],
+        &[],
+    );
+    assert!(out_meta.status.success());
+    let meta_md = String::from_utf8_lossy(&out_meta.stdout);
+    assert!(
+        meta_md.contains("## Metadata\n\n- "),
+        "expected real newline in:\n{meta_md}"
+    );
+    assert!(
+        !meta_md.contains(r"\n- "),
+        "unexpected literal \\n in:\n{meta_md}"
+    );
+
+    // 3. #97, #98, #99: nested RelRoot/ImageSlug, ungated toGrams/linkRecipe, cookware quantities
+    fs::write(cook_dir.join("Pesto.cook"), "Blend @basil{2%cups}.\n").unwrap();
+    let choc_cook = cake_dir.join("Choc Cake.cook");
+    fs::write(cake_dir.join("Choc Cake.jpg"), b"placeholder-jpg").unwrap();
+    fs::write(
+        &choc_cook,
+        "Mix @butter{8%oz}, @flour{1%lbs}, and @pesto{2%tbsp} in #skillet{large}, #bowl, and #pot{2}.\n",
+    )
+    .unwrap();
+    let out_cake = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &cook_dir.to_string_lossy(),
+            "-o",
+            &out_dir.to_string_lossy(),
+            "--convert-images",
+            "webp",
+            "-d",
+            &choc_cook.to_string_lossy(),
+        ],
+        &[],
+    );
+    assert!(out_cake.status.success());
+    let cake_md = String::from_utf8_lossy(&out_cake.stdout);
+    assert!(
+        cake_md.contains("![Choc Cake](../../assets/images/choc-cake.webp){ loading=lazy }"),
+        "cake_md:\n{cake_md}"
+    );
+    assert!(
+        cake_md.contains("- 8 oz (227 g) butter"),
+        "cake_md:\n{cake_md}"
+    );
+    assert!(
+        cake_md.contains("- 1 lbs (454 g) flour"),
+        "cake_md:\n{cake_md}"
+    );
+    assert!(
+        cake_md.contains("- 2 tbsp [pesto](../../pesto.md)"),
+        "cake_md:\n{cake_md}"
+    );
+    assert!(cake_md.contains("- large skillet\n"), "cake_md:\n{cake_md}");
+    assert!(cake_md.contains("- bowl\n"), "cake_md:\n{cake_md}");
+    assert!(cake_md.contains("- 2 pot\n"), "cake_md:\n{cake_md}");
+}
+
+#[test]
+fn regression_wave4_negation_flags_jobs_and_json_array() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+    let dir = TempDir::new("wave4_cli");
+    let cook_dir = dir.path().join("cook");
+    let out_dir = dir.path().join("docs");
+    fs::create_dir_all(&cook_dir).unwrap();
+    fs::create_dir_all(&out_dir).unwrap();
+
+    let nav_path = dir.path().join("zensical.toml");
+    let nav_orig = "[project]\nname = \"Test\"\nnav = [{ \"Home\" = \"index.md\" }]\n";
+    fs::write(&nav_path, nav_orig).unwrap();
+
+    let cfg_path = dir.path().join(".cookdocs.toml");
+    fs::write(
+        &cfg_path,
+        format!(
+            "dry_run = true\nmerge = true\nlink_in_steps = true\nnav_file = {:?}\n",
+            nav_path
+        ),
+    )
+    .unwrap();
+
+    fs::write(cook_dir.join("Toast.cook"), "Toast @bread{2%slices}.\n").unwrap();
+    let out_md = out_dir.join("toast.md");
+    fs::write(&out_md, "# Toast\n\n## Custom\n\nOld custom section.\n").unwrap();
+
+    // Negation flags override config defaults & --jobs 2 writes file without touching nav
+    let out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-C",
+            &cfg_path.to_string_lossy(),
+            "-c",
+            &cook_dir.to_string_lossy(),
+            "-o",
+            &out_dir.to_string_lossy(),
+            "--no-dry-run",
+            "--no-merge",
+            "--no-link-in-steps",
+            "--no-nav-sync",
+            "--jobs",
+            "2",
+        ],
+        &[],
+    );
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let written = fs::read_to_string(&out_md).unwrap();
+    assert!(!written.contains("Old custom section."));
+    assert_eq!(fs::read_to_string(&nav_path).unwrap(), nav_orig);
+
+    // Invalid --jobs 0 exits non-zero
+    let bad_jobs = run_cli(
+        bin,
+        Some(dir.path()),
+        &["-c", &cook_dir.to_string_lossy(), "--jobs", "0"],
+        &[],
+    );
+    assert!(!bad_jobs.status.success());
+
+    // --jsonify on 1 recipe emits object; --json-array / COOK_DOCS_JSON_ARRAY emits array
+    let j_obj = run_cli(
+        bin,
+        Some(dir.path()),
+        &["-c", &cook_dir.to_string_lossy(), "--jsonify"],
+        &[],
+    );
+    assert!(j_obj.status.success());
+    let val_obj: Value = serde_json::from_slice(&j_obj.stdout).unwrap();
+    assert!(val_obj.is_object(), "expected single object: {val_obj}");
+
+    let j_arr = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &cook_dir.to_string_lossy(),
+            "--jsonify",
+            "--json-array",
+        ],
+        &[],
+    );
+    assert!(j_arr.status.success());
+    let val_arr: Value = serde_json::from_slice(&j_arr.stdout).unwrap();
+    assert_eq!(val_arr.as_array().map(|a| a.len()), Some(1));
+
+    let j_env = run_cli(
+        bin,
+        Some(dir.path()),
+        &["-c", &cook_dir.to_string_lossy(), "--jsonify"],
+        &[("COOK_DOCS_JSON_ARRAY", "true")],
+    );
+    assert!(j_env.status.success());
+    let val_env: Value = serde_json::from_slice(&j_env.stdout).unwrap();
+    assert_eq!(val_env.as_array().map(|a| a.len()), Some(1));
+
+    // Empty dir with --json-array emits []
+    let empty_dir = dir.path().join("empty");
+    fs::create_dir_all(&empty_dir).unwrap();
+    let j_empty = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &empty_dir.to_string_lossy(),
+            "--jsonify",
+            "--json-array",
+        ],
+        &[],
+    );
+    assert!(j_empty.status.success());
+    let val_empty: Value = serde_json::from_slice(&j_empty.stdout).unwrap();
+    assert_eq!(val_empty, serde_json::json!([]));
+}
+
+#[test]
+fn regression_wave4_sections_notes_comments_prep_notes_and_metadata_aliases() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+    let dir = TempDir::new("wave4_lang_meta");
+    let cook_dir = dir.path().join("cook");
+    fs::create_dir_all(&cook_dir).unwrap();
+
+    let cfg_path = dir.path().join(".cookdocs.toml");
+    fs::write(&cfg_path, "[metadata_aliases]\nserves = [\"yield\"]\n").unwrap();
+
+    let recipe_path = cook_dir.join("Pie.cook");
+    fs::write(
+        &recipe_path,
+        "\
+---
+Serving Size: 4
+total_time: 45 min
+---
+> Rest dough overnight.
+
+== Dough ==
+Mix @flour{2%cups} and @onion{1}(diced). -- keep cold
+
+== Filling ==
+Simmer @apples{4}(peeled) [- or pears -] for ~{15%minutes}.
+",
+    )
+    .unwrap();
+
+    let out_md = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-C",
+            &cfg_path.to_string_lossy(),
+            "-c",
+            &cook_dir.to_string_lossy(),
+            "-d",
+        ],
+        &[],
+    );
+    assert!(out_md.status.success());
+    let md = String::from_utf8_lossy(&out_md.stdout);
+    assert!(md.contains("| 4 | 45 min |"), "md:\n{md}");
+    assert!(md.contains("- 1 onion, diced\n"), "md:\n{md}");
+    assert!(md.contains("### Dough\n\n#### Step 1\n\n"), "md:\n{md}");
+    assert!(md.contains("### Filling\n\n#### Step 1\n\n"), "md:\n{md}");
+    assert!(
+        md.contains("## :memo: Notes\n\nRest dough overnight."),
+        "md:\n{md}"
+    );
+
+    let out_json = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-C",
+            &cfg_path.to_string_lossy(),
+            "-c",
+            &cook_dir.to_string_lossy(),
+            "--jsonify",
+        ],
+        &[],
+    );
+    assert!(out_json.status.success());
+    let parsed: Value = serde_json::from_slice(&out_json.stdout).unwrap();
+    assert_eq!(
+        parsed["Notes"],
+        serde_json::json!(["Rest dough overnight."])
+    );
+    assert_eq!(parsed["Sections"][1]["Name"], "Dough");
+    assert_eq!(
+        parsed["Steps"][0]["Comments"],
+        serde_json::json!(["keep cold"])
+    );
+    assert_eq!(
+        parsed["Steps"][1]["Comments"],
+        serde_json::json!(["or pears"])
+    );
+    assert_eq!(parsed["Steps"][0]["Ingredients"][1]["Note"], "diced");
+}
+
+#[test]
+fn regression_wave5_nav_audit_prune_move_and_doctor_filters() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+    let dir = TempDir::new("wave5_nav_doc");
+    let cook_dir = dir.path().join("cook");
+    let docs_dir = dir.path().join("docs");
+    fs::create_dir_all(cook_dir.join("pastries")).unwrap();
+    fs::create_dir_all(docs_dir.join("breads")).unwrap();
+    fs::create_dir_all(docs_dir.join("pastries")).unwrap();
+    fs::write(docs_dir.join("index.md"), "# Home\n").unwrap();
+
+    // Legacy `>>` warning + unmapped emoji
+    fs::write(
+        cook_dir.join("pastries/Brioche.cook"),
+        ">> serves: 6\nMix @mystery{1%cup} in #oddpan{1}.\n",
+    )
+    .unwrap();
+    let emoji_path = dir.path().join("emoji.yaml");
+    fs::write(
+        &emoji_path,
+        "emoji:\n  ingredients:\n    - salt:\n        - salt\n",
+    )
+    .unwrap();
+
+    let nav_path = dir.path().join("zensical.toml");
+    fs::write(
+        &nav_path,
+        r#"[project]
+name = "Recipes"
+docs_dir = "docs"
+nav = [
+  { "Home" = "index.md" },
+  { "Breads" = [
+    { "Brioche" = "breads/brioche.md" },
+    { "Ghost" = "breads/ghost.md" },
+  ] },
+  { "Pastries" = [] },
+]
+"#,
+    )
+    .unwrap();
+
+    // 1. doctor --only nav flags broken & missing entries
+    let doc_nav = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &cook_dir.to_string_lossy(),
+            "-o",
+            &docs_dir.to_string_lossy(),
+            "--nav-file",
+            &nav_path.to_string_lossy(),
+            "doctor",
+            "--only",
+            "nav",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(!doc_nav.status.success());
+    let nav_json: Value = serde_json::from_slice(&doc_nav.stdout).unwrap();
+    assert!(
+        nav_json["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["category"] == "nav" && c["details"]["kind"] == "broken")
+    );
+    assert!(
+        nav_json["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["category"] == "nav" && c["details"]["kind"] == "missing")
+    );
+
+    // 2. Render with --prune-nav moves Brioche to Pastries and removes Ghost
+    let render = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &cook_dir.to_string_lossy(),
+            "-o",
+            &docs_dir.to_string_lossy(),
+            "--nav-file",
+            &nav_path.to_string_lossy(),
+            "--prune-nav",
+        ],
+        &[],
+    );
+    assert!(
+        render.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&render.stderr)
+    );
+    let nav_after = fs::read_to_string(&nav_path).unwrap();
+    assert!(
+        !nav_after.contains("breads/brioche.md"),
+        "stale moved entry remained:\n{nav_after}"
+    );
+    assert!(
+        !nav_after.contains("breads/ghost.md"),
+        "broken entry not pruned:\n{nav_after}"
+    );
+    assert!(
+        nav_after.contains("pastries/brioche.md"),
+        "moved entry missing:\n{nav_after}"
+    );
+    assert!(nav_after.contains("index.md"));
+
+    // 3. doctor --ignore-warnings and --ignore-rule deprecated_metadata_syntax exit 0
+    let doc_ign = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &cook_dir.to_string_lossy(),
+            "doctor",
+            "--only",
+            "syntax",
+            "--strict",
+            "--ignore-warnings",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        doc_ign.status.success(),
+        "expected exit 0 with --ignore-warnings: {}",
+        String::from_utf8_lossy(&doc_ign.stdout)
+    );
+
+    let doc_rule = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &cook_dir.to_string_lossy(),
+            "doctor",
+            "--only",
+            "syntax",
+            "--strict",
+            "--ignore-rule",
+            "deprecated_metadata_syntax",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        doc_rule.status.success(),
+        "expected exit 0 ignoring deprecated_metadata_syntax: {}",
+        String::from_utf8_lossy(&doc_rule.stdout)
+    );
+
+    // 4. --strict-only emojis fails on unmapped emojis while syntax-only passes when not strict
+    let doc_strict_emojis = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &cook_dir.to_string_lossy(),
+            "--emoji-file",
+            &emoji_path.to_string_lossy(),
+            "doctor",
+            "--only",
+            "syntax,emojis",
+            "--strict-only",
+            "emojis",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(!doc_strict_emojis.status.success());
+    let emoji_json: Value = serde_json::from_slice(&doc_strict_emojis.stdout).unwrap();
+    let emoji_chk = emoji_json["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["category"] == "recipe_emojis")
+        .unwrap();
+    assert_eq!(
+        emoji_chk["details"]["unmapped_ingredients"],
+        serde_json::json!(["mystery"])
+    );
+}
+
+#[test]
+fn test_recipe_examples_render_and_pass_doctor() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let examples_dir = manifest_dir.join("recipe-examples");
+
+    // 1. Dry-run renders all example recipes, including the custom template override
+    let dry_run = run_cli(
+        bin,
+        Some(&manifest_dir),
+        &["-c", &examples_dir.to_string_lossy(), "--dry-run"],
+        &[],
+    );
+    assert!(
+        dry_run.status.success(),
+        "dry-run failed: {}",
+        String::from_utf8_lossy(&dry_run.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&dry_run.stdout);
+    assert!(
+        stdout.contains("Neapolitan Pizza"),
+        "missing Neapolitan Pizza output:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("Garlic Butter Pasta"),
+        "missing Garlic Butter Pasta output:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("Sourdough Pancakes"),
+        "missing Sourdough Pancakes output:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("Custom Template"),
+        "missing custom template callout:\n{}",
+        stdout
+    );
+
+    // 2. Doctor syntax check passes in strict mode
+    let doc = run_cli(
+        bin,
+        Some(&manifest_dir),
+        &[
+            "-c",
+            &examples_dir.to_string_lossy(),
+            "doctor",
+            "--check-recipes",
+            "--only",
+            "syntax",
+            "--strict",
+        ],
+        &[],
+    );
+    assert!(
+        doc.status.success(),
+        "doctor syntax check failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&doc.stdout),
+        String::from_utf8_lossy(&doc.stderr)
     );
 }

@@ -1,6 +1,6 @@
 # Print an optspec for argparse to handle cmd's options that are independent of any subcommand.
 function __fish_cook_docs_global_optspecs
-    string join \n v/version C/config= d/dry-run j/jsonify i/ignore-file= c/recipe-search-root= l/log-level= t/template-files= w/word-wrap= o/output-dir= assets-dir= image-ext= image-ext-map= convert-images= image-quality= emoji-file= weights-file= link-dirs= link-in-steps required-metadata= ignored-ingredients-file= nav-file= merge force watch debounce= h/help
+    string join \n v/version C/config= d/dry-run no-dry-run j/jsonify json-array jobs= i/ignore-file= c/recipe-search-root= l/log-level= t/template-files= w/word-wrap= o/output-dir= assets-dir= image-ext= image-ext-map= convert-images= image-quality= optimize-png emoji-file= weights-file= link-dirs= link-in-steps no-link-in-steps required-metadata= ignored-ingredients-file= nav-file= no-nav-sync prune-nav merge no-merge force watch debounce= h/help
 end
 
 function __fish_cook_docs_needs_command
@@ -25,6 +25,7 @@ function __fish_cook_docs_using_subcommand
 end
 
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -s C -l config -d 'path to configuration file (TOML, YAML, or JSON)' -r
+complete -c cook-docs -n "__fish_cook_docs_needs_command" -l jobs -d 'maximum concurrent worker threads for rendering recipes' -r
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -s i -l ignore-file -d 'filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")' -r
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -s c -l recipe-search-root -d 'directory to search recursively within for recipes (default ".")' -r
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -s l -l log-level -d 'level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")' -r
@@ -45,9 +46,16 @@ complete -c cook-docs -n "__fish_cook_docs_needs_command" -l nav-file -d 'option
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l debounce -d 'debounce delay in milliseconds for watch mode (default 300)' -r
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -s v -l version -d 'version for cook-docs'
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -s d -l dry-run -d 'don\'t actually render any markdown files just print to stdout passed'
+complete -c cook-docs -n "__fish_cook_docs_needs_command" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -s j -l jsonify -d 'parse the recipe and display it in json format'
+complete -c cook-docs -n "__fish_cook_docs_needs_command" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_needs_command" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
+complete -c cook-docs -n "__fish_cook_docs_needs_command" -l no-link-in-steps -d 'disable link_in_steps configured in config file or environment'
+complete -c cook-docs -n "__fish_cook_docs_needs_command" -l no-nav-sync -d 'disable nav_file syncing configured in config file or environment'
+complete -c cook-docs -n "__fish_cook_docs_needs_command" -l prune-nav -d 'remove broken local Markdown entries from --nav-file during sync'
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l merge -d 'merge generated content into existing Markdown files without clobbering manual edits'
+complete -c cook-docs -n "__fish_cook_docs_needs_command" -l no-merge -d 'disable merge mode configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l force -d 'force full overwrite of existing Markdown files even when --merge / merge is enabled'
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l watch -d 'watch recipes and templates and re-render automatically on changes'
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -s h -l help -d 'Print help'
@@ -59,6 +67,7 @@ complete -c cook-docs -n "__fish_cook_docs_needs_command" -a "self-update" -d 'C
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -a "help" -d 'Print this message or the help of the given subcommand(s)'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l debounce -d 'debounce delay in milliseconds for watch mode (default 300)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -s C -l config -d 'path to configuration file (TOML, YAML, or JSON)' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l jobs -d 'maximum concurrent worker threads for rendering recipes' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -s i -l ignore-file -d 'filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -s c -l recipe-search-root -d 'directory to search recursively within for recipes (default ".")' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -s l -l log-level -d 'level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")' -r
@@ -77,12 +86,20 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l required-m
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -s d -l dry-run -d 'don\'t actually render any markdown files just print to stdout passed'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -s j -l jsonify -d 'parse the recipe and display it in json format'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l no-link-in-steps -d 'disable link_in_steps configured in config file or environment'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l no-nav-sync -d 'disable nav_file syncing configured in config file or environment'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l prune-nav -d 'remove broken local Markdown entries from --nav-file during sync'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l merge -d 'merge generated content into existing Markdown files without clobbering manual edits'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l no-merge -d 'disable merge mode configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l force -d 'force full overwrite of existing Markdown files even when --merge / merge is enabled'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -s h -l help -d 'Print help'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -s C -l config -d 'path to configuration file (TOML, YAML, or JSON)' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l jobs -d 'maximum concurrent worker threads for rendering recipes' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -s i -l ignore-file -d 'filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -s c -l recipe-search-root -d 'directory to search recursively within for recipes (default ".")' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -s l -l log-level -d 'level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")' -r
@@ -101,12 +118,20 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l requ
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -s d -l dry-run -d 'don\'t actually render any markdown files just print to stdout passed'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -s j -l jsonify -d 'parse the recipe and display it in json format'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l no-link-in-steps -d 'disable link_in_steps configured in config file or environment'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l no-nav-sync -d 'disable nav_file syncing configured in config file or environment'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l prune-nav -d 'remove broken local Markdown entries from --nav-file during sync'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l merge -d 'merge generated content into existing Markdown files without clobbering manual edits'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l no-merge -d 'disable merge mode configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l force -d 'force full overwrite of existing Markdown files even when --merge / merge is enabled'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -s h -l help -d 'Print help'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -s C -l config -d 'path to configuration file (TOML, YAML, or JSON)' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l jobs -d 'maximum concurrent worker threads for rendering recipes' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -s i -l ignore-file -d 'filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -s c -l recipe-search-root -d 'directory to search recursively within for recipes (default ".")' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -s l -l log-level -d 'level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")' -r
@@ -125,13 +150,23 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l required-met
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -s d -l dry-run -d 'don\'t actually render any markdown files just print to stdout passed'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -s j -l jsonify -d 'parse the recipe and display it in json format'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l no-link-in-steps -d 'disable link_in_steps configured in config file or environment'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l no-nav-sync -d 'disable nav_file syncing configured in config file or environment'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l prune-nav -d 'remove broken local Markdown entries from --nav-file during sync'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l merge -d 'merge generated content into existing Markdown files without clobbering manual edits'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l no-merge -d 'disable merge mode configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l force -d 'force full overwrite of existing Markdown files even when --merge / merge is enabled'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -s h -l help -d 'Print help'
-complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l only -d 'Comma-separated recipe check categories to run (syntax,images,metadata,emojis,ignored)' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l only -d 'Comma-separated recipe check categories to run (syntax,images,metadata,emojis,ignored,nav)' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l ignore-rule -d 'Comma-separated rule or category names to ignore (e.g. deprecated_metadata_syntax)' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l strict-only -d 'Comma-separated categories whose warnings fail health (syntax,images,metadata,emojis,ignored,nav)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -s C -l config -d 'path to configuration file (TOML, YAML, or JSON)' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l jobs -d 'maximum concurrent worker threads for rendering recipes' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -s i -l ignore-file -d 'filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -s c -l recipe-search-root -d 'directory to search recursively within for recipes (default ".")' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -s l -l log-level -d 'level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")' -r
@@ -152,14 +187,23 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l nav-file 
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l json -d 'Output doctor report in JSON format'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l check-recipes -d 'Validate recipe syntax, companion images, required metadata, emoji mappings, and ignored ingredients'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l strict -d 'Treat warnings as unhealthy and exit non-zero'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l ignore-warnings -d 'Suppress warning checks from output and health evaluation'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -s d -l dry-run -d 'don\'t actually render any markdown files just print to stdout passed'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -s j -l jsonify -d 'parse the recipe and display it in json format'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l no-link-in-steps -d 'disable link_in_steps configured in config file or environment'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l no-nav-sync -d 'disable nav_file syncing configured in config file or environment'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l prune-nav -d 'remove broken local Markdown entries from --nav-file during sync'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l merge -d 'merge generated content into existing Markdown files without clobbering manual edits'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l no-merge -d 'disable merge mode configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l force -d 'force full overwrite of existing Markdown files even when --merge / merge is enabled'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -s h -l help -d 'Print help'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l version -d 'Target a specific release version or tag (e.g. 0.9.1 or v0.9.1)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -s C -l config -d 'path to configuration file (TOML, YAML, or JSON)' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l jobs -d 'maximum concurrent worker threads for rendering recipes' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -s i -l ignore-file -d 'filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -s c -l recipe-search-root -d 'directory to search recursively within for recipes (default ".")' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -s l -l log-level -d 'level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")' -r
@@ -180,9 +224,16 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l nav-
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l check -d 'Check for available updates without installing'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -s y -l yes -d 'Skip confirmation prompt before installing'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -s d -l dry-run -d 'don\'t actually render any markdown files just print to stdout passed'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -s j -l jsonify -d 'parse the recipe and display it in json format'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l no-link-in-steps -d 'disable link_in_steps configured in config file or environment'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l no-nav-sync -d 'disable nav_file syncing configured in config file or environment'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l prune-nav -d 'remove broken local Markdown entries from --nav-file during sync'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l merge -d 'merge generated content into existing Markdown files without clobbering manual edits'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l no-merge -d 'disable merge mode configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l force -d 'force full overwrite of existing Markdown files even when --merge / merge is enabled'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -s h -l help -d 'Print help'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand help; and not __fish_seen_subcommand_from watch completions man doctor self-update help" -f -a "watch" -d 'Watch recipes and templates and re-render automatically on changes'

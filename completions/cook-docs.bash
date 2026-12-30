@@ -59,7 +59,7 @@ _cook__docs() {
 
     case "${cmd}" in
         cook__docs)
-            opts="-v -C -d -j -i -c -l -t -w -o -h --version --config --dry-run --jsonify --ignore-file --recipe-search-root --log-level --template-files --word-wrap --output-dir --assets-dir --image-ext --image-ext-map --convert-images --image-quality --emoji-file --weights-file --link-dirs --link-in-steps --required-metadata --ignored-ingredients-file --nav-file --merge --force --watch --debounce --help watch completions man doctor self-update help"
+            opts="-v -C -d -j -i -c -l -t -w -o -h --version --config --dry-run --no-dry-run --jsonify --json-array --jobs --ignore-file --recipe-search-root --log-level --template-files --word-wrap --output-dir --assets-dir --image-ext --image-ext-map --convert-images --image-quality --optimize-png --emoji-file --weights-file --link-dirs --link-in-steps --no-link-in-steps --required-metadata --ignored-ingredients-file --nav-file --no-nav-sync --prune-nav --merge --no-merge --force --watch --debounce --help watch completions man doctor self-update help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -70,6 +70,10 @@ _cook__docs() {
                     return 0
                     ;;
                 -C)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --jobs)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
@@ -177,7 +181,7 @@ _cook__docs() {
             return 0
             ;;
         cook__subcmd__docs__subcmd__completions)
-            opts="-C -d -j -i -c -l -t -w -o -h --config --dry-run --jsonify --ignore-file --recipe-search-root --log-level --template-files --word-wrap --output-dir --assets-dir --image-ext --image-ext-map --convert-images --image-quality --emoji-file --weights-file --link-dirs --link-in-steps --required-metadata --ignored-ingredients-file --nav-file --merge --force --help bash elvish fish powershell zsh"
+            opts="-C -d -j -i -c -l -t -w -o -h --config --dry-run --no-dry-run --jsonify --json-array --jobs --ignore-file --recipe-search-root --log-level --template-files --word-wrap --output-dir --assets-dir --image-ext --image-ext-map --convert-images --image-quality --optimize-png --emoji-file --weights-file --link-dirs --link-in-steps --no-link-in-steps --required-metadata --ignored-ingredients-file --nav-file --no-nav-sync --prune-nav --merge --no-merge --force --help bash elvish fish powershell zsh"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -188,6 +192,10 @@ _cook__docs() {
                     return 0
                     ;;
                 -C)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --jobs)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
@@ -291,7 +299,7 @@ _cook__docs() {
             return 0
             ;;
         cook__subcmd__docs__subcmd__doctor)
-            opts="-C -d -j -i -c -l -t -w -o -h --json --check-recipes --only --strict --config --dry-run --jsonify --ignore-file --recipe-search-root --log-level --template-files --word-wrap --output-dir --assets-dir --image-ext --image-ext-map --convert-images --image-quality --emoji-file --weights-file --link-dirs --link-in-steps --required-metadata --ignored-ingredients-file --nav-file --merge --force --help"
+            opts="-C -d -j -i -c -l -t -w -o -h --json --check-recipes --only --strict --ignore-warnings --ignore-rule --strict-only --config --dry-run --no-dry-run --jsonify --json-array --jobs --ignore-file --recipe-search-root --log-level --template-files --word-wrap --output-dir --assets-dir --image-ext --image-ext-map --convert-images --image-quality --optimize-png --emoji-file --weights-file --link-dirs --link-in-steps --no-link-in-steps --required-metadata --ignored-ingredients-file --nav-file --no-nav-sync --prune-nav --merge --no-merge --force --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -301,11 +309,23 @@ _cook__docs() {
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
+                --ignore-rule)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --strict-only)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
                 --config)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
                 -C)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --jobs)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
@@ -507,7 +527,7 @@ _cook__docs() {
             return 0
             ;;
         cook__subcmd__docs__subcmd__man)
-            opts="-C -d -j -i -c -l -t -w -o -h --config --dry-run --jsonify --ignore-file --recipe-search-root --log-level --template-files --word-wrap --output-dir --assets-dir --image-ext --image-ext-map --convert-images --image-quality --emoji-file --weights-file --link-dirs --link-in-steps --required-metadata --ignored-ingredients-file --nav-file --merge --force --help"
+            opts="-C -d -j -i -c -l -t -w -o -h --config --dry-run --no-dry-run --jsonify --json-array --jobs --ignore-file --recipe-search-root --log-level --template-files --word-wrap --output-dir --assets-dir --image-ext --image-ext-map --convert-images --image-quality --optimize-png --emoji-file --weights-file --link-dirs --link-in-steps --no-link-in-steps --required-metadata --ignored-ingredients-file --nav-file --no-nav-sync --prune-nav --merge --no-merge --force --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -518,6 +538,10 @@ _cook__docs() {
                     return 0
                     ;;
                 -C)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --jobs)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
@@ -621,7 +645,7 @@ _cook__docs() {
             return 0
             ;;
         cook__subcmd__docs__subcmd__self__subcmd__update)
-            opts="-y -C -d -j -i -c -l -t -w -o -h --check --yes --version --config --dry-run --jsonify --ignore-file --recipe-search-root --log-level --template-files --word-wrap --output-dir --assets-dir --image-ext --image-ext-map --convert-images --image-quality --emoji-file --weights-file --link-dirs --link-in-steps --required-metadata --ignored-ingredients-file --nav-file --merge --force --help"
+            opts="-y -C -d -j -i -c -l -t -w -o -h --check --yes --version --config --dry-run --no-dry-run --jsonify --json-array --jobs --ignore-file --recipe-search-root --log-level --template-files --word-wrap --output-dir --assets-dir --image-ext --image-ext-map --convert-images --image-quality --optimize-png --emoji-file --weights-file --link-dirs --link-in-steps --no-link-in-steps --required-metadata --ignored-ingredients-file --nav-file --no-nav-sync --prune-nav --merge --no-merge --force --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -636,6 +660,10 @@ _cook__docs() {
                     return 0
                     ;;
                 -C)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --jobs)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
@@ -739,7 +767,7 @@ _cook__docs() {
             return 0
             ;;
         cook__subcmd__docs__subcmd__watch)
-            opts="-C -d -j -i -c -l -t -w -o -h --debounce --config --dry-run --jsonify --ignore-file --recipe-search-root --log-level --template-files --word-wrap --output-dir --assets-dir --image-ext --image-ext-map --convert-images --image-quality --emoji-file --weights-file --link-dirs --link-in-steps --required-metadata --ignored-ingredients-file --nav-file --merge --force --help"
+            opts="-C -d -j -i -c -l -t -w -o -h --debounce --config --dry-run --no-dry-run --jsonify --json-array --jobs --ignore-file --recipe-search-root --log-level --template-files --word-wrap --output-dir --assets-dir --image-ext --image-ext-map --convert-images --image-quality --optimize-png --emoji-file --weights-file --link-dirs --link-in-steps --no-link-in-steps --required-metadata --ignored-ingredients-file --nav-file --no-nav-sync --prune-nav --merge --no-merge --force --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -754,6 +782,10 @@ _cook__docs() {
                     return 0
                     ;;
                 -C)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --jobs)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;

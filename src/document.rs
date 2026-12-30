@@ -51,6 +51,8 @@ const DEFAULT_DOCUMENTATION_TEMPLATE: &str = r#"{{ template "cook.headerSection"
  
 {{ template "cook.stepsSection" . -}}
  
+{{ template "cook.notesSection" . -}}
+ 
 {{ template "cook.sourceSection" . }}
 "#;
 
@@ -59,17 +61,17 @@ fn get_header_template() -> String {
 }
 
 fn get_image_template() -> String {
-    r#"{{ define "cook.imageSection" }}{{ if .Info.ImageFileName }}![{{ .Info.RecipeName }}](../assets/images/{{ lower .Info.ImageFileName | replace " " "-" }}){{ end }}{{ end }}"#.to_string()
+    r#"{{ define "cook.imageSection" }}{{ if .Info.ImageFileName }}![{{ .Info.RecipeName }}]({{ if .Info.RelRoot }}{{ .Info.RelRoot }}{{ else }}.{{ end }}/assets/images/{{ if .Info.ImageSlug }}{{ .Info.ImageSlug }}{{ else }}{{ lower .Info.ImageFileName | replace " " "-" }}{{ end }}){{ end }}{{ end }}"#.to_string()
 }
 
 fn get_lazy_image_template() -> String {
-    r#"{{ define "cook.lazyImageSection" }}{{ if .Info.ImageFileName }}![{{ .Info.RecipeName }}](../assets/images/{{ lower .Info.ImageFileName | replace " " "-" }}){ loading=lazy }{{ end }}{{ end }}"#.to_string()
+    r#"{{ define "cook.lazyImageSection" }}{{ if .Info.ImageFileName }}![{{ .Info.RecipeName }}]({{ if .Info.RelRoot }}{{ .Info.RelRoot }}{{ else }}.{{ end }}/assets/images/{{ if .Info.ImageSlug }}{{ .Info.ImageSlug }}{{ else }}{{ lower .Info.ImageFileName | replace " " "-" }}{{ end }}){ loading=lazy }{{ end }}{{ end }}"#.to_string()
 }
 
 fn get_table_template() -> String {
-    r#"{{ define "cook.tableSection" }}{{ if or .Metadata.servings .Metadata.serves }}| :fork_and_knife_with_plate: Serves | :timer_clock: Total Time |
+    r#"{{ define "cook.tableSection" }}{{ with meta . "serves" }}| :fork_and_knife_with_plate: Serves | :timer_clock: Total Time |
 |:----------------------------------:|:-----------------------: |
-| {{ if .Metadata.servings }}{{ .Metadata.servings }}{{ else if .Metadata.serves }}{{ .Metadata.serves }}{{ end }} | {{ totalTime .Metadata .Steps }} |{{ else }}| :timer_clock: Total Time |
+| {{ . }} | {{ totalTime $.Metadata $.Steps }} |{{ else }}| :timer_clock: Total Time |
 |:-----------------------: |
 | {{ totalTime .Metadata .Steps }} |{{ end }}{{ end }}"#.to_string()
 }
@@ -80,18 +82,18 @@ fn get_ingredients_template() -> String {
         "{{ if .Amount.IsNumeric }}",
         "{{ if .Amount.QuantityRaw }}{{ .Amount.QuantityRaw }}{{ else }}{{ round .Amount.Quantity 2 }}{{ end }}",
         "{{ if .Amount.Unit }} {{ .Amount.Unit }}{{ end }}",
-        "{{ if $.Config.WeightsFile }}{{ with toGrams .Amount .Name }} ({{ . }} g){{ end }}{{ end }} ",
-        "{{ if $.Config.LinkDirs }}{{ linkRecipe .Name }}{{ else }}{{ .Name }}{{ end }}",
+        "{{ with toGrams .Amount .Name }} ({{ . }} g){{ end }} ",
+        "{{ linkRecipe .Name }}{{ if .Note }}, {{ .Note }}{{ end }}",
         "{{ else if .Amount.Quantity }}",
         "{{ round .Amount.Quantity 2 }}",
         "{{ if .Amount.Unit }} {{ .Amount.Unit }}{{ end }}",
-        "{{ if $.Config.WeightsFile }}{{ with toGrams .Amount .Name }} ({{ . }} g){{ end }}{{ end }} ",
-        "{{ if $.Config.LinkDirs }}{{ linkRecipe .Name }}{{ else }}{{ .Name }}{{ end }}",
+        "{{ with toGrams .Amount .Name }} ({{ . }} g){{ end }} ",
+        "{{ linkRecipe .Name }}{{ if .Note }}, {{ .Note }}{{ end }}",
         "{{ else if .Amount.QuantityRaw }}",
-        "{{ if .Amount.Unit }}{{ .Amount.QuantityRaw }} {{ .Amount.Unit }} {{ if $.Config.LinkDirs }}{{ linkRecipe .Name }}{{ else }}{{ .Name }}{{ end }}",
-        "{{ else }}{{ if $.Config.LinkDirs }}{{ linkRecipe .Name }}{{ else }}{{ .Name }}{{ end }} ({{ .Amount.QuantityRaw }}){{ end }}",
+        "{{ if .Amount.Unit }}{{ .Amount.QuantityRaw }} {{ .Amount.Unit }} {{ linkRecipe .Name }}{{ if .Note }}, {{ .Note }}{{ end }}",
+        "{{ else }}{{ linkRecipe .Name }} ({{ .Amount.QuantityRaw }}){{ if .Note }}, {{ .Note }}{{ end }}{{ end }}",
         "{{ else }}",
-        "{{ if $.Config.LinkDirs }}{{ linkRecipe .Name }}{{ else }}{{ .Name }}{{ end }}",
+        "{{ linkRecipe .Name }}{{ if .Note }}, {{ .Note }}{{ end }}",
         "{{ end }}"
     );
     let mut s = String::new();
@@ -112,13 +114,25 @@ fn get_ingredients_template() -> String {
 }
 
 fn get_cookware_template() -> String {
+    let item = concat!(
+        "- {{ with cookwareEmoji .Name }}{{ . }} {{ end }}",
+        "{{ if .IsNumeric }}",
+        "{{ if .QuantityRaw }}{{ .QuantityRaw }}{{ else }}{{ round .Quantity 2 }}{{ end }} {{ .Name }}",
+        "{{ else if .QuantityRaw }}",
+        "{{ .QuantityRaw }} {{ .Name }}",
+        "{{ else }}",
+        "{{ .Name }}",
+        "{{ end }}"
+    );
     let mut s = String::new();
     s.push_str(r#"{{ define "cook.cookwareHeader" }}## :cooking: Cookware{{ end }}"#);
     s.push_str(r#"{{ define "cook.cookware" }}{{ if .Cookware }}{{- range .Cookware }}"#);
     s.push('\n');
-    s.push_str(r#"- {{ with cookwareEmoji .Name }}{{ . }} {{ end }}{{.Quantity}} {{.Name}}{{- end }}{{ else }}{{ range .Steps }}{{- range .Cookware }}"#);
+    s.push_str(item);
+    s.push_str(r#"{{- end }}{{ else }}{{ range .Steps }}{{- range .Cookware }}"#);
     s.push('\n');
-    s.push_str(r#"- {{ with cookwareEmoji .Name }}{{ . }} {{ end }}{{.Quantity}} {{.Name}}{{- end }}{{- end }}{{ end }}{{ end }}"#);
+    s.push_str(item);
+    s.push_str(r#"{{- end }}{{- end }}{{ end }}{{ end }}"#);
     s.push_str(
         r#"{{ define "cook.cookwareSection" }}{{ if .Cookware }}{{ template "cook.cookwareHeader" . }}"#,
     );
@@ -130,10 +144,35 @@ fn get_cookware_template() -> String {
 fn get_steps_template() -> String {
     let mut s = String::new();
     s.push_str(r#"{{ define "cook.stepsHeader" }}## :pencil: Instructions{{ end }}"#);
-    s.push_str(r#"{{ define "cook.steps" }}{{ range $i, $a := .Steps }}"#);
-    s.push_str("\n\n### Step {{add1 $i}}\n\n");
-    s.push_str(r#"{{ wrap $.Config.WordWrap .Directions }}{{- end }}{{ end }}"#);
+    s.push_str(r#"{{ define "cook.steps" }}{{ if .Sections }}{{ range $sec := .Sections }}"#);
+    s.push_str(r#"{{ if $sec.Name }}"#);
+    s.push_str("\n\n### {{ $sec.Name }}");
+    s.push_str(r#"{{ range $i, $s := $sec.Steps }}"#);
+    s.push_str("\n\n#### Step {{ add1 $i }}\n\n");
+    s.push_str(r#"{{ wrap $.Config.WordWrap $s.Directions }}{{- end }}"#);
+    s.push_str(r#"{{ else }}"#);
+    s.push_str(r#"{{ range $i, $s := $sec.Steps }}"#);
+    s.push_str("\n\n### Step {{ add1 $i }}\n\n");
+    s.push_str(r#"{{ wrap $.Config.WordWrap $s.Directions }}{{- end }}"#);
+    s.push_str(r#"{{ end }}{{- end }}"#);
+    s.push_str(r#"{{ else }}{{ range $i, $a := .Steps }}"#);
+    s.push_str("\n\n### Step {{ add1 $i }}\n\n");
+    s.push_str(r#"{{ wrap $.Config.WordWrap .Directions }}{{- end }}{{ end }}{{ end }}"#);
     s.push_str(r#"{{ define "cook.stepsSection" }}{{ template "cook.stepsHeader" . }}{{ template "cook.steps" . }}{{ end }}"#);
+    s
+}
+
+fn get_notes_template() -> String {
+    let mut s = String::new();
+    s.push_str(r#"{{ define "cook.notesHeader" }}## :memo: Notes{{ end }}"#);
+    s.push_str(r#"{{ define "cook.notes" }}{{ range .Notes }}"#);
+    s.push_str("\n\n{{ . }}");
+    s.push_str(r#"{{ end }}{{ end }}"#);
+    s.push_str(r#"{{ define "cook.notesSection" }}{{ if .Notes }}"#);
+    s.push_str("\n\n");
+    s.push_str(
+        r#"{{ template "cook.notesHeader" . }}{{ template "cook.notes" . }}{{ end }}{{ end }}"#,
+    );
     s
 }
 
@@ -185,7 +224,7 @@ fn get_metadata_template() -> String {
     let mut s = String::new();
     s.push_str(r#"{{ define "cook.metadataHeader" }}## Metadata{{ end }}"#);
     s.push_str(r#"{{ define "cook.metadata" }}{{ range $key, $value := .Metadata }}"#);
-    s.push_str(r#"\n- {{ $key }}: {{ $value }}{{ end }}{{ end }}"#);
+    s.push_str("\n- {{ $key }}: {{ $value }}{{ end }}{{ end }}");
     s.push_str(r#"{{ define "cook.metadataSection" }}{{ template "cook.metadataHeader" . }}"#);
     s.push('\n');
     s.push_str(r#"{{ template "cook.metadata" . }}{{ end }}"#);
@@ -196,7 +235,7 @@ fn get_comments_template() -> String {
     let mut s = String::new();
     s.push_str(r#"{{ define "cook.commentsHeader" }}## Comments{{ end }}"#);
     s.push_str(r#"{{ define "cook.comments" }}{{ range .Steps }}{{ range .Comments }}"#);
-    s.push_str(r#"\n- {{.}}{{- end }}{{- end }}{{ end }}"#);
+    s.push_str("\n- {{.}}{{- end }}{{- end }}{{ end }}");
     s.push_str(r#"{{ define "cook.commentsSection" }}{{ template "cook.commentsHeader" . }}"#);
     s.push('\n');
     s.push_str(r#"{{ template "cook.comments" . }}{{ end }}"#);
@@ -264,18 +303,21 @@ fn sum_timers(args: &[Value]) -> Result<Value, FuncError> {
                         _ => 0.0,
                     };
                     let unit = match timer_map.get("Unit") {
-                        Some(Value::String(s)) => s.as_str(),
-                        _ => "",
+                        Some(Value::String(s)) => s.trim().to_ascii_lowercase(),
+                        _ => String::new(),
                     };
-                    match unit {
-                        "day" | "days" => {
+                    match unit.as_str() {
+                        "day" | "days" | "d" => {
                             sum += duration * 60.0 * 24.0;
                         }
-                        "hour" | "hours" => {
+                        "hour" | "hours" | "hr" | "hrs" | "h" => {
                             sum += duration * 60.0;
                         }
-                        "minute" | "minutes" => {
+                        "minute" | "minutes" | "min" | "mins" | "m" => {
                             sum += duration;
+                        }
+                        "second" | "seconds" | "sec" | "secs" | "s" => {
+                            sum += duration / 60.0;
                         }
                         _ => {}
                     }
@@ -288,6 +330,13 @@ fn sum_timers(args: &[Value]) -> Result<Value, FuncError> {
         format!("{:.2} days", sum / 1440.0)
     } else if sum > 60.0 {
         format!("{:.2} hours", sum / 60.0)
+    } else if sum > 0.0 && sum < 1.0 {
+        let secs = (sum * 60.0).round() as i64;
+        if secs == 1 {
+            "1 second".to_string()
+        } else {
+            format!("{secs} seconds")
+        }
     } else {
         format!("{:.0} minutes", sum)
     };
@@ -505,22 +554,69 @@ fn indent(args: &[Value]) -> Result<Value, FuncError> {
     Ok(Value::String(result))
 }
 
+fn meta_fn(args: &[Value]) -> Result<Value, FuncError> {
+    if args.len() < 2 {
+        return Ok(Value::String(String::new()));
+    }
+    let Value::String(requested) = &args[1] else {
+        return Ok(Value::String(String::new()));
+    };
+    let lookup_in = |aliases: &crate::enrichment::MetadataAliases| -> Option<String> {
+        let (Value::Map(map) | Value::Object(map)) = &args[0] else {
+            return None;
+        };
+        if let Some(Value::Map(meta) | Value::Object(meta)) = map.get("Metadata") {
+            if let Some(found) = aliases.lookup_in_gtmpl(meta, requested) {
+                return Some(found);
+            }
+            if let Some(Value::Map(fm) | Value::Object(fm)) = map.get("Frontmatter") {
+                return aliases.lookup_in_gtmpl(fm, requested);
+            }
+            return None;
+        }
+        aliases.lookup_in_gtmpl(map, requested)
+    };
+    let found = RENDER_CTX.with(|cell| {
+        if let Some(ctx) = cell.borrow().as_ref() {
+            lookup_in(&ctx.resources.metadata_aliases)
+        } else {
+            let defaults = crate::enrichment::MetadataAliases::default();
+            lookup_in(&defaults)
+        }
+    });
+    Ok(Value::String(found.unwrap_or_default()))
+}
+
+fn with_metadata_aliases<R>(f: impl FnOnce(&crate::enrichment::MetadataAliases) -> R) -> R {
+    RENDER_CTX.with(|cell| {
+        if let Some(ctx) = cell.borrow().as_ref() {
+            f(&ctx.resources.metadata_aliases)
+        } else {
+            let defaults = crate::enrichment::MetadataAliases::default();
+            f(&defaults)
+        }
+    })
+}
+
 fn total_time(args: &[Value]) -> Result<Value, FuncError> {
     if args.is_empty() {
         return Ok(Value::String(String::new()));
     }
-    if let Value::Map(map) | Value::Object(map) = &args[0] {
-        for (k, v) in map {
-            let lower_key = k.to_ascii_lowercase();
-            if matches!(
-                lower_key.as_str(),
-                "total time" | "total_time" | "totaltime"
-            ) && let Value::String(s) = v
-                && !s.trim().is_empty()
-            {
-                return Ok(Value::String(s.trim().to_string()));
-            }
-        }
+    if let Value::Map(map) | Value::Object(map) = &args[0]
+        && let Some(found) = with_metadata_aliases(|aliases| {
+            map.iter().find_map(|(k, v)| {
+                if aliases.is_total_time_key(k)
+                    && let Value::String(s) = v
+                    && !s.trim().is_empty()
+                {
+                    Some(s.trim().to_string())
+                } else {
+                    None
+                }
+            })
+        })
+    {
+        return Ok(Value::String(found));
     }
     if args.len() >= 2 {
         sum_timers(&args[1..])
@@ -813,8 +909,17 @@ fn to_grams_fn(args: &[Value]) -> Result<Value, FuncError> {
     ))
 }
 
-pub(crate) fn format_yaml_from_gtmpl(val: &Value) -> String {
-    format_yaml_value(val, 0)
+pub(crate) fn format_yaml_map_entry(key: &str, val: &Value) -> String {
+    let key_str = yaml_scalar(key);
+    match val {
+        Value::Array(a) if !a.is_empty() => {
+            format!("{key_str}:\n{}", format_yaml_value(val, 2))
+        }
+        Value::Map(m) | Value::Object(m) if !m.is_empty() => {
+            format!("{key_str}:\n{}", format_yaml_value(val, 2))
+        }
+        _ => format!("{key_str}: {}", format_yaml_value(val, 2)),
+    }
 }
 
 pub(crate) fn json_to_gtmpl_value(val: serde_json::Value) -> Value {
@@ -857,6 +962,11 @@ fn parse_scale_factor(val: &Value) -> Option<f64> {
     (factor.is_finite() && factor > 0.0).then_some(factor)
 }
 
+fn bundled_converter() -> &'static cooklang::Converter {
+    static CONVERTER: std::sync::OnceLock<cooklang::Converter> = std::sync::OnceLock::new();
+    CONVERTER.get_or_init(cooklang::Converter::bundled)
+}
+
 fn prefers_fraction(unit: &str, raw_was_fraction: bool) -> bool {
     if raw_was_fraction {
         return true;
@@ -865,7 +975,7 @@ fn prefers_fraction(unit: &str, raw_was_fraction: bool) -> bool {
     if u.is_empty() {
         return true;
     }
-    let converter = cooklang::Converter::bundled();
+    let converter = bundled_converter();
     let found = converter
         .find_unit(u)
         .or_else(|| converter.find_unit(&u.to_ascii_lowercase()));
@@ -1028,11 +1138,48 @@ fn scale_gtmpl_value(val: &Value, factor: f64) -> Value {
                         .collect();
                     out.insert("Steps".to_string(), Value::Array(scaled_steps));
                 }
+                if let Some(Value::Array(sections)) = map.get("Sections") {
+                    let scaled_sections = sections
+                        .iter()
+                        .map(|sec| {
+                            if let Value::Map(sec_m) | Value::Object(sec_m) = sec {
+                                let mut sec_out = sec_m.clone();
+                                if let Some(Value::Array(sec_steps)) = sec_m.get("Steps") {
+                                    let scaled_sec_steps = sec_steps
+                                        .iter()
+                                        .map(|step| {
+                                            if let Value::Map(sm) | Value::Object(sm) = step {
+                                                let mut sm_out = sm.clone();
+                                                if let Some(step_ings) = sm.get("Ingredients") {
+                                                    sm_out.insert(
+                                                        "Ingredients".to_string(),
+                                                        scale_gtmpl_value(step_ings, factor),
+                                                    );
+                                                }
+                                                Value::Map(sm_out)
+                                            } else {
+                                                step.clone()
+                                            }
+                                        })
+                                        .collect();
+                                    sec_out.insert(
+                                        "Steps".to_string(),
+                                        Value::Array(scaled_sec_steps),
+                                    );
+                                }
+                                Value::Map(sec_out)
+                            } else {
+                                sec.clone()
+                            }
+                        })
+                        .collect();
+                    out.insert("Sections".to_string(), Value::Array(scaled_sections));
+                }
                 for field in ["Metadata", "Frontmatter"] {
                     if let Some(Value::Map(meta) | Value::Object(meta)) = map.get(field) {
                         let mut meta_out = meta.clone();
                         for (k, v) in meta {
-                            if matches!(k.to_ascii_lowercase().as_str(), "servings" | "serves") {
+                            if with_metadata_aliases(|aliases| aliases.is_servings_key(k)) {
                                 match v {
                                     Value::String(s) => {
                                         if let Some(n) = parse_fraction_or_float(s) {
@@ -1128,20 +1275,97 @@ fn json_to_gtmpl(val: serde_json::Value) -> Value {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct FenceState(Option<(char, usize)>);
+
+impl FenceState {
+    pub(crate) fn is_in_fence(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub(crate) fn parse_fence(line: &str) -> Option<(char, usize, &str)> {
+        let trimmed = line.trim_start();
+        let leading_spaces = line.len() - trimmed.len();
+        if leading_spaces > 3 {
+            return None;
+        }
+        let mut chars = trimmed.chars();
+        let ch = chars.next()?;
+        if ch != '`' && ch != '~' {
+            return None;
+        }
+        let count = trimmed.chars().take_while(|&c| c == ch).count();
+        if count < 3 {
+            return None;
+        }
+        let info = &trimmed[count..];
+        Some((ch, count, info))
+    }
+
+    /// Feed a line into the fence tracker. Returns `true` if this line opened or closed a fence.
+    pub(crate) fn feed(&mut self, line: &str) -> bool {
+        let Some((ch, count, info)) = Self::parse_fence(line) else {
+            return false;
+        };
+        match self.0 {
+            None => {
+                if ch == '`' && info.contains('`') {
+                    return false;
+                }
+                self.0 = Some((ch, count));
+                true
+            }
+            Some((open_ch, open_len)) => {
+                if ch == open_ch && count >= open_len && info.trim().is_empty() {
+                    self.0 = None;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+}
+
 fn apply_markdown_format(input: &str) -> String {
-    let s = input.replace("\r\n", "\n").replace(" \n", "\n");
-    let mut result = String::new();
-    let mut newline_count = 0;
-    for c in s.chars() {
-        if c == '\n' {
-            newline_count += 1;
-            if newline_count <= 2 {
-                result.push(c);
+    let s = input.replace("\r\n", "\n");
+    let has_trailing_nl = s.ends_with('\n');
+    let mut lines: Vec<&str> = s.split('\n').collect();
+    if has_trailing_nl {
+        lines.pop();
+    }
+
+    let mut fence = FenceState::default();
+    let mut out_lines: Vec<&str> = Vec::with_capacity(lines.len());
+    let mut consecutive_blanks = 0usize;
+
+    for line in lines {
+        if fence.is_in_fence() {
+            fence.feed(line);
+            out_lines.push(line);
+            consecutive_blanks = 0;
+            continue;
+        }
+        if fence.feed(line) {
+            out_lines.push(line.trim_end_matches([' ', '\t']));
+            consecutive_blanks = 0;
+            continue;
+        }
+        let cleaned = line.trim_end_matches([' ', '\t']);
+        if cleaned.is_empty() {
+            consecutive_blanks += 1;
+            if consecutive_blanks <= 1 {
+                out_lines.push("");
             }
         } else {
-            newline_count = 0;
-            result.push(c);
+            consecutive_blanks = 0;
+            out_lines.push(cleaned);
         }
+    }
+
+    let mut result = out_lines.join("\n");
+    if has_trailing_nl {
+        result.push('\n');
     }
     result
 }
@@ -1191,30 +1415,36 @@ pub(crate) fn resolve_template_path(
     }
 }
 
+pub(crate) fn resolve_template_paths_for_recipe(
+    recipe_search_root: &str,
+    recipe_path: &str,
+    template_files: &[String],
+) -> Vec<PathBuf> {
+    let mut resolved = Vec::new();
+    for template_file in template_files {
+        let full_template_path =
+            resolve_template_path(recipe_search_root, recipe_path, template_file);
+        if full_template_path.exists() && full_template_path.is_file() {
+            resolved.push(full_template_path);
+        } else {
+            log::debug!(
+                "Did not find template file {:?} for recipe {}",
+                full_template_path,
+                recipe_path
+            );
+        }
+    }
+    resolved
+}
+
 fn get_documentation_template(
     recipe_search_root: &str,
     recipe_path: &str,
     template_files: &[String],
 ) -> Result<String, String> {
-    let mut template_files_for_recipe = Vec::new();
-    let mut template_not_found = false;
-
-    for template_file in template_files {
-        let full_template_path =
-            resolve_template_path(recipe_search_root, recipe_path, template_file);
-
-        if !full_template_path.exists() || !full_template_path.is_file() {
-            log::debug!(
-                "Did not find template file {:?} for recipe {}, using default template",
-                full_template_path,
-                recipe_path
-            );
-            template_not_found = true;
-            continue;
-        }
-
-        template_files_for_recipe.push(full_template_path);
-    }
+    let template_files_for_recipe =
+        resolve_template_paths_for_recipe(recipe_search_root, recipe_path, template_files);
+    let missing_any = template_files_for_recipe.len() < template_files.len();
 
     log::debug!(
         "Using template files {:?} for recipe {}",
@@ -1223,13 +1453,20 @@ fn get_documentation_template(
     );
     let mut all_template_contents = String::new();
 
-    for file_path in template_files_for_recipe {
-        let contents = fs::read_to_string(&file_path)
+    for file_path in &template_files_for_recipe {
+        let contents = fs::read_to_string(file_path)
             .map_err(|e| format!("Failed to read template file {:?}: {}", file_path, e))?;
         all_template_contents.push_str(&contents);
     }
 
-    if template_not_found || template_files.is_empty() || all_template_contents.is_empty() {
+    if missing_any && !template_files_for_recipe.is_empty() {
+        log::warn!(
+            "Some configured template files were not found for recipe {}; using loaded template(s)",
+            recipe_path
+        );
+    }
+
+    if template_files_for_recipe.is_empty() || all_template_contents.is_empty() {
         all_template_contents.push_str(DEFAULT_DOCUMENTATION_TEMPLATE);
     }
 
@@ -1250,6 +1487,7 @@ fn get_documentation_templates(
         get_ingredients_template(),
         get_cookware_template(),
         get_steps_template(),
+        get_notes_template(),
         get_steps_with_quoted_comments_template(),
         get_steps_with_admonished_comments_template(),
         get_source_template(),
@@ -1311,6 +1549,7 @@ pub(crate) fn build_documentation_template(
             "scale",
             scale_fn as fn(&[Value]) -> Result<Value, FuncError>,
         ),
+        ("meta", meta_fn as fn(&[Value]) -> Result<Value, FuncError>),
         ("lower", lower as fn(&[Value]) -> Result<Value, FuncError>),
         (
             "replace",
@@ -1346,20 +1585,53 @@ fn should_convert_to_webp(src_ext: &str, config: &crate::types::Config) -> bool 
     matches!(src_ext, "jpg" | "jpeg")
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AssetCopyOutcome {
+    dest_name: String,
+    fell_back: bool,
+}
+
+fn is_asset_up_to_date(src: &Path, dest: &Path) -> bool {
+    let Ok(src_meta) = fs::metadata(src) else {
+        return false;
+    };
+    let Ok(dest_meta) = fs::metadata(dest) else {
+        return false;
+    };
+    if !dest_meta.is_file() || dest_meta.len() == 0 {
+        return false;
+    }
+    match (src_meta.modified(), dest_meta.modified()) {
+        (Ok(src_mtime), Ok(dest_mtime)) => dest_mtime >= src_mtime,
+        _ => false,
+    }
+}
+
 fn copy_or_convert_asset_with(
     src: &Path,
     dest_dir: &Path,
     image_file_name: &str,
     config: &crate::types::Config,
     cwebp_bin: &str,
-) {
+) -> Option<AssetCopyOutcome> {
+    copy_or_convert_asset_with_bins(src, dest_dir, image_file_name, config, cwebp_bin, "oxipng")
+}
+
+fn copy_or_convert_asset_with_bins(
+    src: &Path,
+    dest_dir: &Path,
+    image_file_name: &str,
+    config: &crate::types::Config,
+    cwebp_bin: &str,
+    oxipng_bin: &str,
+) -> Option<AssetCopyOutcome> {
     if let Err(e) = fs::create_dir_all(dest_dir) {
         log::warn!(
             "Could not create assets directory {}: {}",
             dest_dir.display(),
             e
         );
-        return;
+        return None;
     }
 
     let src_ext = Path::new(image_file_name)
@@ -1368,10 +1640,23 @@ fn copy_or_convert_asset_with(
         .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
         .unwrap_or_default();
 
+    let mut fell_back = false;
     if should_convert_to_webp(&src_ext, config) {
         let dest_name = crate::cook::build_image_slug(image_file_name, "webp");
         if !dest_name.is_empty() {
             let dest = dest_dir.join(&dest_name);
+            if !config.force && is_asset_up_to_date(src, &dest) {
+                log::debug!(
+                    "Skipping up-to-date WebP asset {} (newer than {})",
+                    dest.display(),
+                    src.display()
+                );
+                return Some(AssetCopyOutcome {
+                    dest_name,
+                    fell_back: false,
+                });
+            }
+            let existed_before = dest.exists();
             let quality = config.image_quality.to_string();
             // ponytail: delegates lossy WebP encoding to cwebp to avoid libwebp-sys C cross-compile bloat -> swap to pure-Rust lossy WebP encoder crate once mature
             match std::process::Command::new(cwebp_bin)
@@ -1381,8 +1666,16 @@ fn copy_or_convert_asset_with(
                 .arg(&dest)
                 .output()
             {
-                Ok(out) if out.status.success() => return,
+                Ok(out) if out.status.success() => {
+                    return Some(AssetCopyOutcome {
+                        dest_name,
+                        fell_back: false,
+                    });
+                }
                 Ok(out) => {
+                    if !existed_before {
+                        let _ = fs::remove_file(&dest);
+                    }
                     let stderr = String::from_utf8_lossy(&out.stderr);
                     log::warn!(
                         "Failed converting {} to WebP via {} ({}); copying original file instead",
@@ -1390,30 +1683,90 @@ fn copy_or_convert_asset_with(
                         cwebp_bin,
                         stderr.trim()
                     );
+                    fell_back = true;
                 }
                 Err(e) => {
+                    if !existed_before {
+                        let _ = fs::remove_file(&dest);
+                    }
                     log::warn!(
                         "Could not run {} to convert {} to WebP ({}); copying original file instead",
                         cwebp_bin,
                         src.display(),
                         e
                     );
+                    fell_back = true;
                 }
             }
         }
     }
 
-    // Preserve actual source file extension when copying raw bytes
+    // Preserve actual source file extension when copying or optimizing PNG bytes
     let dest_name = crate::cook::build_image_slug(image_file_name, "");
     if dest_name.is_empty() {
-        return;
+        return None;
     }
 
-    let dest = dest_dir.join(dest_name);
+    let dest = dest_dir.join(&dest_name);
     if let (Ok(src_canon), Ok(dest_canon)) = (src.canonicalize(), dest.canonicalize())
         && src_canon == dest_canon
     {
-        return;
+        return Some(AssetCopyOutcome {
+            dest_name,
+            fell_back,
+        });
+    }
+
+    if src_ext == "png" && config.optimize_png {
+        if !config.force && is_asset_up_to_date(src, &dest) {
+            log::debug!(
+                "Skipping up-to-date PNG asset {} (newer than {})",
+                dest.display(),
+                src.display()
+            );
+            return Some(AssetCopyOutcome {
+                dest_name,
+                fell_back,
+            });
+        }
+        let existed_before = dest.exists();
+        // ponytail: delegates PNG optimization to external oxipng CLI to keep compile times/binary small -> embed oxipng crate if offline single-binary optimization is needed
+        match std::process::Command::new(oxipng_bin)
+            .args(["--strip", "safe", "--out"])
+            .arg(&dest)
+            .arg(src)
+            .output()
+        {
+            Ok(out) if out.status.success() => {
+                return Some(AssetCopyOutcome {
+                    dest_name,
+                    fell_back,
+                });
+            }
+            Ok(out) => {
+                if !existed_before {
+                    let _ = fs::remove_file(&dest);
+                }
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                log::warn!(
+                    "Failed optimizing PNG {} via {} ({}); copying original file instead",
+                    src.display(),
+                    oxipng_bin,
+                    stderr.trim()
+                );
+            }
+            Err(e) => {
+                if !existed_before {
+                    let _ = fs::remove_file(&dest);
+                }
+                log::warn!(
+                    "Could not run {} to optimize PNG {} ({}); copying original file instead",
+                    oxipng_bin,
+                    src.display(),
+                    e
+                );
+            }
+        }
     }
 
     if let Err(e) = fs::copy(src, &dest) {
@@ -1423,17 +1776,23 @@ fn copy_or_convert_asset_with(
             dest.display(),
             e
         );
+        return None;
     }
+
+    Some(AssetCopyOutcome {
+        dest_name,
+        fell_back,
+    })
 }
 
-fn copy_recipe_asset(recipe: &Recipe) {
+fn copy_recipe_asset(recipe: &Recipe) -> Option<AssetCopyOutcome> {
     if recipe.config.assets_dir.is_empty() || recipe.info.image_file_path.is_empty() {
-        return;
+        return None;
     }
 
     let src = Path::new(&recipe.info.image_file_path);
     if !src.is_file() {
-        return;
+        return None;
     }
 
     copy_or_convert_asset_with(
@@ -1442,7 +1801,7 @@ fn copy_recipe_asset(recipe: &Recipe) {
         &recipe.info.image_file_name,
         &recipe.config,
         "cwebp",
-    );
+    )
 }
 
 pub fn print_documentation(recipe: &Recipe) {
@@ -1459,7 +1818,12 @@ pub(crate) fn try_print_documentation_with_resources(
     resources: &Arc<RenderResources>,
 ) -> bool {
     if recipe.config.jsonify {
-        if let Ok(j) = serde_json::to_string_pretty(recipe) {
+        let json_out = if recipe.config.json_array {
+            serde_json::to_string_pretty(&[recipe])
+        } else {
+            serde_json::to_string_pretty(recipe)
+        };
+        if let Ok(j) = json_out {
             println!("{}", j);
         }
         return true;
@@ -1486,8 +1850,21 @@ pub(crate) fn try_print_documentation_with_resources(
         }
     };
 
-    // 3. Serialize context to json value and then map to gtmpl value
-    let json_val = match serde_json::to_value(recipe) {
+    // 3. Copy/convert companion asset before rendering so ImageSlug matches actual written file on fallback
+    let effective_recipe: std::borrow::Cow<'_, Recipe> = if !recipe.config.dry_run
+        && let Some(outcome) = copy_recipe_asset(recipe)
+        && outcome.fell_back
+        && outcome.dest_name != recipe.info.image_slug
+    {
+        let mut updated = recipe.clone();
+        updated.info.image_slug = outcome.dest_name;
+        std::borrow::Cow::Owned(updated)
+    } else {
+        std::borrow::Cow::Borrowed(recipe)
+    };
+
+    // 4. Serialize context to json value and then map to gtmpl value
+    let json_val = match serde_json::to_value(effective_recipe.as_ref()) {
         Ok(v) => v,
         Err(e) => {
             log::warn!(
@@ -1501,7 +1878,7 @@ pub(crate) fn try_print_documentation_with_resources(
     let gtmpl_context_value = json_to_gtmpl(json_val);
     let gtmpl_context = gtmpl_ng::Context::from(gtmpl_context_value);
 
-    // 4. Render template with scoped thread-local resources
+    // 5. Render template with scoped thread-local resources
     let _guard = RenderContextGuard::enter(
         Arc::clone(resources),
         PathBuf::from(&recipe.info.new_recipe_file_path),
@@ -1518,7 +1895,7 @@ pub(crate) fn try_print_documentation_with_resources(
         }
     };
 
-    // 5. Apply formatting, optionally merge with existing Markdown, and write/print output
+    // 6. Apply formatting, optionally merge with existing Markdown, and write/print output
     let formatted = apply_markdown_format(&rendered);
     let out_path = Path::new(&recipe.info.new_recipe_file_path);
     let final_output = if recipe.config.merge && !recipe.config.force && out_path.is_file() {
@@ -1556,7 +1933,6 @@ pub(crate) fn try_print_documentation_with_resources(
             );
             return false;
         }
-        copy_recipe_asset(recipe);
     }
     true
 }
@@ -1624,6 +2000,7 @@ mod tests {
                             quantity_raw: "250.256".to_string(),
                             unit: "g".to_string(),
                         },
+                        note: String::new(),
                     },
                     Ingredient {
                         name: "salt".to_string(),
@@ -1633,6 +2010,7 @@ mod tests {
                             quantity_raw: "".to_string(),
                             unit: "".to_string(),
                         },
+                        note: String::new(),
                     },
                 ],
                 cookware: vec![Cookware {
@@ -1643,6 +2021,8 @@ mod tests {
                 }],
                 comments: vec!["Stir gently".to_string()],
             }],
+            sections: Vec::new(),
+            notes: Vec::new(),
             ingredients: Vec::new(),
             cookware: vec![Cookware {
                 is_numeric: false,
@@ -1766,6 +2146,36 @@ mod tests {
             .unwrap(),
             Value::String("2.00 days".to_string())
         );
+        assert_eq!(
+            sum_timers(&[Value::Array(vec![
+                make_step(10.0, "mins"),
+                make_step(5.0, "Minutes"),
+                make_step(1.0, "hr"),
+                make_step(30.0, "sec"),
+            ])])
+            .unwrap(),
+            Value::String("1.26 hours".to_string())
+        );
+        assert_eq!(
+            sum_timers(&[Value::Array(vec![
+                make_step(1.0, "HOURS"),
+                make_step(2.0, "hrs"),
+            ])])
+            .unwrap(),
+            Value::String("3.00 hours".to_string())
+        );
+        assert_eq!(
+            sum_timers(&[Value::Array(vec![make_step(2.0, "DAYS")])]).unwrap(),
+            Value::String("2.00 days".to_string())
+        );
+        assert_eq!(
+            sum_timers(&[Value::Array(vec![make_step(30.0, "seconds")])]).unwrap(),
+            Value::String("30 seconds".to_string())
+        );
+        assert_eq!(
+            sum_timers(&[Value::Array(vec![make_step(1.0, "s")])]).unwrap(),
+            Value::String("1 second".to_string())
+        );
     }
 
     #[test]
@@ -1863,6 +2273,23 @@ mod tests {
             &[dir.0.to_string_lossy().to_string()],
         );
         assert!(err.is_ok());
+
+        let partial = get_documentation_template(
+            &dir.0.to_string_lossy(),
+            &recipe_path.to_string_lossy(),
+            &["recipe.md.gotmpl".to_string(), "missing.gotmpl".to_string()],
+        )
+        .unwrap();
+        assert_eq!(partial, "CUSTOM");
+        assert!(!partial.contains("cook.headerSection"));
+
+        let fallback = get_documentation_template(
+            &dir.0.to_string_lossy(),
+            &recipe_path.to_string_lossy(),
+            &["missing.gotmpl".to_string()],
+        )
+        .unwrap();
+        assert!(fallback.contains("cook.headerSection"));
     }
 
     #[test]
@@ -1876,7 +2303,7 @@ mod tests {
         assert!(out_md.contains("250.256 g flour"));
         assert!(out_md.contains("- salt\n"));
         assert!(!out_md.contains("some salt"));
-        assert!(out_md.contains("1 bowl"));
+        assert!(out_md.contains("- bowl\n"));
         assert!(out_md.contains("1.25 hours"));
         assert!(out_md.contains("<https://example.com/recipe>"));
 
@@ -1900,8 +2327,12 @@ mod tests {
         let custom_md = fs::read_to_string(&custom_recipe.info.new_recipe_file_path).unwrap();
         assert!(custom_md.contains("> Stir gently"));
         assert!(custom_md.contains("!!! note\n      Stir gently"));
-        assert!(custom_md.contains("## Metadata"));
-        assert!(custom_md.contains("## Comments"));
+        assert!(custom_md.contains("## Metadata\n\n- "));
+        assert!(custom_md.contains("## Comments\n\n- Stir gently"));
+        assert!(
+            !custom_md.contains(r"\n- "),
+            "unexpected literal \\n in:\n{custom_md}"
+        );
 
         let dry = sample_recipe(&dir.0, true, false);
         print_documentation(&dry);
@@ -2245,7 +2676,8 @@ mod tests {
             "with weights_file:\n{md_with}"
         );
 
-        // Built-in cook.ingredients WITHOUT weights_file does not append (96 g) / (454 g)
+        // Built-in cook.ingredients WITHOUT weights_file still converts imperial mass oz/lb
+        // while leaving metric g and unmapped volumes unconverted
         let cfg_without = Config {
             ignore_file: String::new(),
             recipe_search_root: cook_dir.to_string_lossy().to_string(),
@@ -2257,19 +2689,15 @@ mod tests {
         print_documentation(&parsed_without);
         let md_without = fs::read_to_string(out_without_weights.join("lemon-pudding.md")).unwrap();
         assert!(
-            md_without.contains("- 3.4 oz instant lemon pudding mix"),
+            md_without.contains("- 3.4 oz (96 g) instant lemon pudding mix"),
             "without weights_file:\n{md_without}"
         );
         assert!(
-            md_without.contains("- 1 lb tomatillos"),
+            md_without.contains("- 1 lb (454 g) tomatillos"),
             "without weights_file:\n{md_without}"
         );
         assert!(
-            !md_without.contains("(96 g)"),
-            "without weights_file:\n{md_without}"
-        );
-        assert!(
-            !md_without.contains("(454 g)"),
+            md_without.contains("- 50 g sugar"),
             "without weights_file:\n{md_without}"
         );
 
@@ -2710,16 +3138,360 @@ Add @flour{1/4%cup}.
         }
 
         // 3. Missing converter binary falls back to copying raw source file safely
-        copy_or_convert_asset_with(
+        let fallback_outcome = copy_or_convert_asset_with(
             &jpg_src,
             &assets_fallback,
             "My Pie.jpg",
             &cfg_conv,
             "__nonexistent_cwebp_bin__",
-        );
+        )
+        .unwrap();
+        assert_eq!(fallback_outcome.dest_name, "my-pie.jpg");
+        assert!(fallback_outcome.fell_back);
         assert_eq!(
             fs::read(assets_fallback.join("my-pie.jpg")).unwrap(),
             TINY_JPEG
+        );
+        assert!(!assets_fallback.join("my-pie.webp").exists());
+    }
+
+    #[test]
+    fn test_apply_markdown_format_respects_code_fences_and_trailing_spaces() {
+        let input = "Line   \n\n\nAfter\t \n```markdown  \n!!! note\n\n\n  keep  \n```\n~~~\n\n\n  tilde  \n~~~\nEnd  \n";
+        let expected = "Line\n\nAfter\n```markdown\n!!! note\n\n\n  keep  \n```\n~~~\n\n\n  tilde  \n~~~\nEnd\n";
+        assert_eq!(apply_markdown_format(input), expected);
+    }
+
+    #[test]
+    fn test_asset_mtime_skip_force_and_optimize_png_fallback() {
+        use std::time::{Duration, SystemTime};
+
+        let dir = TempDir::new("asset_mtime_opt");
+        let src_dir = dir.0.join("src");
+        let assets = dir.0.join("assets");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&assets).unwrap();
+
+        let t_old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let t_new = t_old + Duration::from_secs(100);
+
+        let jpg_src = src_dir.join("Pie.jpg");
+        fs::write(&jpg_src, b"not-a-real-jpeg").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&jpg_src)
+            .unwrap()
+            .set_modified(t_old)
+            .unwrap();
+
+        let webp_dest = assets.join("pie.webp");
+        fs::write(&webp_dest, b"UP-TO-DATE-WEBP").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&webp_dest)
+            .unwrap()
+            .set_modified(t_new)
+            .unwrap();
+
+        let cfg = Config {
+            assets_dir: assets.to_string_lossy().to_string(),
+            convert_images: "webp".to_string(),
+            ..Config::default()
+        };
+
+        // 1. Up-to-date .webp skips cwebp entirely even when binary is missing
+        let skip_outcome = copy_or_convert_asset_with(
+            &jpg_src,
+            &assets,
+            "Pie.jpg",
+            &cfg,
+            "__nonexistent_cwebp_bin__",
+        )
+        .unwrap();
+        assert_eq!(skip_outcome.dest_name, "pie.webp");
+        assert!(!skip_outcome.fell_back);
+        assert_eq!(fs::read(&webp_dest).unwrap(), b"UP-TO-DATE-WEBP");
+
+        // 2. Stale .webp (older mtime than src) invokes cwebp and falls back
+        fs::File::options()
+            .write(true)
+            .open(&webp_dest)
+            .unwrap()
+            .set_modified(t_old - Duration::from_secs(10))
+            .unwrap();
+        let stale_outcome = copy_or_convert_asset_with(
+            &jpg_src,
+            &assets,
+            "Pie.jpg",
+            &cfg,
+            "__nonexistent_cwebp_bin__",
+        )
+        .unwrap();
+        assert_eq!(stale_outcome.dest_name, "pie.jpg");
+        assert!(stale_outcome.fell_back);
+
+        // 3. Zero-byte .webp is treated as stale
+        fs::write(&webp_dest, b"").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&webp_dest)
+            .unwrap()
+            .set_modified(t_new)
+            .unwrap();
+        let empty_outcome = copy_or_convert_asset_with(
+            &jpg_src,
+            &assets,
+            "Pie.jpg",
+            &cfg,
+            "__nonexistent_cwebp_bin__",
+        )
+        .unwrap();
+        assert!(empty_outcome.fell_back);
+
+        // 4. --force bypasses mtime skip even when .webp is newer and non-empty
+        fs::write(&webp_dest, b"UP-TO-DATE-WEBP").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&webp_dest)
+            .unwrap()
+            .set_modified(t_new)
+            .unwrap();
+        let force_cfg = Config {
+            force: true,
+            ..cfg.clone()
+        };
+        let force_outcome = copy_or_convert_asset_with(
+            &jpg_src,
+            &assets,
+            "Pie.jpg",
+            &force_cfg,
+            "__nonexistent_cwebp_bin__",
+        )
+        .unwrap();
+        assert!(force_outcome.fell_back);
+
+        // 5. optimize_png = true skips up-to-date PNG and falls back cleanly when oxipng is missing
+        let png_src = src_dir.join("Cake.png");
+        fs::write(&png_src, b"raw-png-bytes").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&png_src)
+            .unwrap()
+            .set_modified(t_old)
+            .unwrap();
+
+        let png_dest = assets.join("cake.png");
+        fs::write(&png_dest, b"EXISTING-OPT-PNG").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&png_dest)
+            .unwrap()
+            .set_modified(t_new)
+            .unwrap();
+
+        let png_cfg = Config {
+            assets_dir: assets.to_string_lossy().to_string(),
+            optimize_png: true,
+            ..Config::default()
+        };
+        let png_skip = copy_or_convert_asset_with_bins(
+            &png_src,
+            &assets,
+            "Cake.png",
+            &png_cfg,
+            "cwebp",
+            "__nonexistent_oxipng_bin__",
+        )
+        .unwrap();
+        assert_eq!(png_skip.dest_name, "cake.png");
+        assert_eq!(fs::read(&png_dest).unwrap(), b"EXISTING-OPT-PNG");
+
+        let png_force_cfg = Config {
+            force: true,
+            ..png_cfg
+        };
+        let png_fallback = copy_or_convert_asset_with_bins(
+            &png_src,
+            &assets,
+            "Cake.png",
+            &png_force_cfg,
+            "cwebp",
+            "__nonexistent_oxipng_bin__",
+        )
+        .unwrap();
+        assert_eq!(png_fallback.dest_name, "cake.png");
+        assert_eq!(fs::read(&png_dest).unwrap(), b"raw-png-bytes");
+    }
+
+    #[test]
+    fn test_corrupt_jpeg_updates_image_slug_in_rendered_markdown() {
+        let dir = TempDir::new("corrupt_jpeg_slug");
+        let recipe_path = dir.0.join("Pie.cook");
+        let jpg_path = dir.0.join("Pie.jpg");
+        let assets_dir = dir.0.join("assets");
+        let out_md = dir.0.join("pie.md");
+        let tpl_path = dir.0.join("img.gotmpl");
+
+        fs::write(&recipe_path, "Bake @apples{2}.\n").unwrap();
+        fs::write(&jpg_path, b"corrupt-jpeg-data").unwrap();
+        fs::write(
+            &tpl_path,
+            "![{{ .Info.RecipeName }}](assets/{{ .Info.ImageSlug }})\n",
+        )
+        .unwrap();
+
+        let mut recipe = sample_recipe(&dir.0, false, false);
+        recipe.info.recipe_name = "Pie".to_string();
+        recipe.info.recipe_file_path = recipe_path.to_string_lossy().to_string();
+        recipe.info.new_recipe_file_path = out_md.to_string_lossy().to_string();
+        recipe.info.image_file_path = jpg_path.to_string_lossy().to_string();
+        recipe.info.image_file_name = "Pie.jpg".to_string();
+        recipe.info.image_slug = "pie.webp".to_string();
+        recipe.config.recipe_search_root = dir.0.to_string_lossy().to_string();
+        recipe.config.assets_dir = assets_dir.to_string_lossy().to_string();
+        recipe.config.convert_images = "webp".to_string();
+        recipe.config.template_files = vec!["img.gotmpl".to_string()];
+        recipe.config.dry_run = false;
+
+        let resources = Arc::new(RenderResources::from_config(&recipe.config));
+        assert!(try_print_documentation_with_resources(&recipe, &resources));
+
+        let md = fs::read_to_string(&out_md).unwrap();
+        assert!(
+            md.contains("assets/pie.jpg"),
+            "expected fallback .jpg link, got:\n{md}"
+        );
+        assert!(
+            !md.contains("assets/pie.webp"),
+            "must not emit broken .webp link, got:\n{md}"
+        );
+        assert!(assets_dir.join("pie.jpg").is_file());
+        assert!(!assets_dir.join("pie.webp").exists());
+    }
+
+    #[test]
+    fn test_wave3_builtin_image_ingredients_and_cookware_templates() {
+        let dir = TempDir::new("wave3_builtins");
+        let cook_dir = dir.0.join("cook");
+        let out_dir = dir.0.join("docs");
+        let cake_dir = cook_dir.join("desserts/cake");
+        fs::create_dir_all(&cake_dir).unwrap();
+
+        let pesto_path = cook_dir.join("Pesto.cook");
+        fs::write(&pesto_path, "Blend @basil{2%cups}.\n").unwrap();
+
+        let cake_path = cake_dir.join("Choc Cake.cook");
+        fs::write(cake_dir.join("Choc Cake.jpg"), b"placeholder-jpg").unwrap();
+        fs::write(
+            &cake_path,
+            "Mix @butter{8%oz}, @flour{1%lbs}, and @pesto{2%tbsp} in #skillet{large}, #pot{2}, #pan{1-2}, and #bowl.\n",
+        )
+        .unwrap();
+
+        let cfg = Config {
+            ignore_file: String::new(),
+            recipe_search_root: cook_dir.to_string_lossy().to_string(),
+            output_dir: out_dir.to_string_lossy().to_string(),
+            convert_images: "webp".to_string(),
+            ..Config::default()
+        };
+
+        let resources = Arc::new(RenderResources::from_config(&cfg));
+        let recipe =
+            crate::cook::parse_file_with_links(&cake_path.to_string_lossy(), &cfg, None).unwrap();
+        assert!(try_print_documentation_with_resources(&recipe, &resources));
+
+        let md = fs::read_to_string(out_dir.join("desserts/cake/choc-cake.md")).unwrap();
+        assert!(
+            md.contains("![Choc Cake](../../assets/images/choc-cake.webp){ loading=lazy }"),
+            "md:\n{md}"
+        );
+        assert!(md.contains("- 8 oz (227 g) butter"), "md:\n{md}");
+        assert!(md.contains("- 1 lbs (454 g) flour"), "md:\n{md}");
+        assert!(
+            md.contains("- 2 tbsp [pesto](../../pesto.md)"),
+            "expected all-dirs linkRecipe in md:\n{md}"
+        );
+        assert!(md.contains("- large skillet\n"), "md:\n{md}");
+        assert!(md.contains("- 2 pot\n"), "md:\n{md}");
+        assert!(md.contains("- 1-2 pan\n"), "md:\n{md}");
+        assert!(md.contains("- bowl\n"), "md:\n{md}");
+    }
+
+    #[test]
+    fn test_wave4_metadata_aliases_and_cooklang_sections_notes_comments() {
+        let dir = TempDir::new("wave4_meta_sec");
+        let cook_path = dir.0.join("Pie.cook");
+        fs::write(
+            &cook_path,
+            "\
+---
+Serving Size: 4
+total_time: 45 min
+yield: 1 pie
+---
+> Rest dough overnight for flaky layers.
+
+== Dough ==
+Mix @flour{2%cups} and @onion{1}(diced). -- keep cold
+
+== Filling ==
+Simmer @apples{4}(peeled) [- or pears -] for ~{15%minutes}.
+",
+        )
+        .unwrap();
+
+        let mut cfg = Config {
+            ignore_file: String::new(),
+            recipe_search_root: dir.0.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+        cfg.metadata_aliases
+            .insert("serves".to_string(), vec!["yield".to_string()]);
+
+        let resources = Arc::new(RenderResources::from_config(&cfg));
+        let recipe =
+            crate::cook::parse_file_with_links(&cook_path.to_string_lossy(), &cfg, None).unwrap();
+        assert!(try_print_documentation_with_resources(&recipe, &resources));
+
+        let md = fs::read_to_string(dir.0.join("pie.md")).unwrap();
+        assert!(md.contains("| 4 | 45 min |"), "table:\n{md}");
+        assert!(md.contains("- 1 onion, diced\n"), "onion note:\n{md}");
+        assert!(md.contains("- 4 apples, peeled\n"), "apples note:\n{md}");
+        assert!(md.contains("### Dough\n\n#### Step 1\n\n"), "dough:\n{md}");
+        assert!(
+            md.contains("### Filling\n\n#### Step 1\n\n"),
+            "filling:\n{md}"
+        );
+        assert!(
+            md.contains("## :memo: Notes\n\nRest dough overnight for flaky layers."),
+            "notes:\n{md}"
+        );
+
+        let custom_tpl = dir.0.join("meta_comments.gotmpl");
+        fs::write(
+            &custom_tpl,
+            "serves={{ meta . \"serves\" }}|scaled={{ meta (scale 2 .) \"serves\" }}|scaled_size={{ index (scale 2 .).Metadata \"Serving Size\" }}\n{{ template \"cook.stepsWithQuotedCommentsSection\" . }}\n{{ template \"cook.stepsWithAdmonishedCommentsSection\" . }}\n",
+        )
+        .unwrap();
+        let mut custom_cfg = cfg;
+        custom_cfg.template_files = vec!["meta_comments.gotmpl".to_string()];
+        let custom_recipe =
+            crate::cook::parse_file_with_links(&cook_path.to_string_lossy(), &custom_cfg, None)
+                .unwrap();
+        assert!(try_print_documentation_with_resources(
+            &custom_recipe,
+            &resources
+        ));
+        let custom_md = fs::read_to_string(dir.0.join("pie.md")).unwrap();
+        assert!(
+            custom_md.contains("serves=4|scaled=8|scaled_size=8"),
+            "meta/scale:\n{custom_md}"
+        );
+        assert!(custom_md.contains("> keep cold"), "quoted:\n{custom_md}");
+        assert!(
+            custom_md.contains("!!! note\n      or pears"),
+            "admonished:\n{custom_md}"
         );
     }
 }

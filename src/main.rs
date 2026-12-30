@@ -38,6 +38,9 @@ fn main() {
             check_recipes,
             strict,
             only,
+            ignore_warnings,
+            ignore_rules,
+            strict_only,
             config_path,
             config_result,
         }) => {
@@ -48,6 +51,9 @@ fn main() {
                     check_recipes,
                     strict,
                     only,
+                    ignore_warnings,
+                    ignore_rules,
+                    strict_only,
                 },
             );
             if json {
@@ -92,12 +98,15 @@ fn main() {
         Ok(cook_docs::config::CliAction::Watch {
             config,
             debounce_ms,
+            config_path,
         }) => {
             init_logger(&config.log_level);
             if let Err(e) = cook_docs::watch::run_watch(
                 &config,
                 cook_docs::watch::WatchOptions {
                     debounce: Duration::from_millis(debounce_ms),
+                    config_path,
+                    reload_args: Some(args.clone()),
                 },
             ) {
                 eprintln!("{}", e);
@@ -139,7 +148,10 @@ fn main() {
     );
 
     // 5. Parse and render recipes
-    let _ = cook_docs::render_recipes(&recipe_paths, &config);
+    let (_ok, failed) = cook_docs::render_recipes(&recipe_paths, &config);
+    if failed > 0 {
+        std::process::exit(1);
+    }
 }
 
 #[cfg(test)]

@@ -19,6 +19,9 @@ pub enum CliAction {
         check_recipes: bool,
         strict: bool,
         only: Vec<crate::doctor::RecipeCheckKind>,
+        ignore_warnings: bool,
+        ignore_rules: Vec<String>,
+        strict_only: Vec<crate::doctor::RecipeCheckKind>,
         config_path: Option<PathBuf>,
         config_result: Result<Config, String>,
     },
@@ -30,6 +33,7 @@ pub enum CliAction {
     Watch {
         config: Config,
         debounce_ms: u64,
+        config_path: Option<PathBuf>,
     },
 }
 
@@ -64,12 +68,28 @@ pub fn build_cli() -> Command {
             .global(true)
             .action(ArgAction::SetTrue)
             .help("don't actually render any markdown files just print to stdout passed"))
+        .arg(Arg::new("no-dry-run")
+            .long("no-dry-run")
+            .global(true)
+            .action(ArgAction::SetTrue)
+            .conflicts_with("dry-run")
+            .help("override dry_run = true from config/env and write markdown files"))
         .arg(Arg::new("jsonify")
             .short('j')
             .long("jsonify")
             .global(true)
             .action(ArgAction::SetTrue)
             .help("parse the recipe and display it in json format"))
+        .arg(Arg::new("json-array")
+            .long("json-array")
+            .global(true)
+            .action(ArgAction::SetTrue)
+            .help("always emit a JSON array for --jsonify even when rendering one recipe"))
+        .arg(Arg::new("jobs")
+            .long("jobs")
+            .global(true)
+            .value_name("N")
+            .help("maximum concurrent worker threads for rendering recipes"))
         .arg(Arg::new("ignore-file")
             .short('i')
             .long("ignore-file")
@@ -124,6 +144,11 @@ pub fn build_cli() -> Command {
             .global(true)
             .value_name("1-100")
             .help("output image quality (1-100) for --convert-images (default 80)"))
+        .arg(Arg::new("optimize-png")
+            .long("optimize-png")
+            .global(true)
+            .action(ArgAction::SetTrue)
+            .help("optimize copied .png companion images using oxipng when available"))
         .arg(Arg::new("emoji-file")
             .long("emoji-file")
             .global(true)
@@ -141,6 +166,12 @@ pub fn build_cli() -> Command {
             .global(true)
             .action(ArgAction::SetTrue)
             .help("cross-link matching @ingredient references inside step directions"))
+        .arg(Arg::new("no-link-in-steps")
+            .long("no-link-in-steps")
+            .global(true)
+            .action(ArgAction::SetTrue)
+            .conflicts_with("link-in-steps")
+            .help("disable link_in_steps configured in config file or environment"))
         .arg(Arg::new("required-metadata")
             .long("required-metadata")
             .global(true)
@@ -154,11 +185,28 @@ pub fn build_cli() -> Command {
             .global(true)
             .value_name("PATH")
             .help("optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into"))
+        .arg(Arg::new("no-nav-sync")
+            .long("no-nav-sync")
+            .global(true)
+            .action(ArgAction::SetTrue)
+            .conflicts_with("nav-file")
+            .help("disable nav_file syncing configured in config file or environment"))
+        .arg(Arg::new("prune-nav")
+            .long("prune-nav")
+            .global(true)
+            .action(ArgAction::SetTrue)
+            .help("remove broken local Markdown entries from --nav-file during sync"))
         .arg(Arg::new("merge")
             .long("merge")
             .global(true)
             .action(ArgAction::SetTrue)
             .help("merge generated content into existing Markdown files without clobbering manual edits"))
+        .arg(Arg::new("no-merge")
+            .long("no-merge")
+            .global(true)
+            .action(ArgAction::SetTrue)
+            .conflicts_with("merge")
+            .help("disable merge mode configured in config file or environment"))
         .arg(Arg::new("force")
             .long("force")
             .global(true)
@@ -211,13 +259,33 @@ pub fn build_cli() -> Command {
                         .long("only")
                         .value_name("CATEGORIES")
                         .action(ArgAction::Append)
-                        .help("Comma-separated recipe check categories to run (syntax,images,metadata,emojis,ignored)"),
+                        .help("Comma-separated recipe check categories to run (syntax,images,metadata,emojis,ignored,nav)"),
                 )
                 .arg(
                     Arg::new("strict")
                         .long("strict")
                         .action(ArgAction::SetTrue)
                         .help("Treat warnings as unhealthy and exit non-zero"),
+                )
+                .arg(
+                    Arg::new("ignore-warnings")
+                        .long("ignore-warnings")
+                        .action(ArgAction::SetTrue)
+                        .help("Suppress warning checks from output and health evaluation"),
+                )
+                .arg(
+                    Arg::new("ignore-rule")
+                        .long("ignore-rule")
+                        .value_name("RULES")
+                        .action(ArgAction::Append)
+                        .help("Comma-separated rule or category names to ignore (e.g. deprecated_metadata_syntax)"),
+                )
+                .arg(
+                    Arg::new("strict-only")
+                        .long("strict-only")
+                        .value_name("CATEGORIES")
+                        .action(ArgAction::Append)
+                        .help("Comma-separated categories whose warnings fail health (syntax,images,metadata,emojis,ignored,nav)"),
                 )
                 .arg(
                     Arg::new("doctor-files")
@@ -273,6 +341,18 @@ struct ConfigFile {
     pub dry_run: Option<bool>,
     #[serde(alias = "jsonify")]
     pub jsonify: Option<bool>,
+    #[serde(alias = "json-array", alias = "json_array", alias = "jsonArray")]
+    pub json_array: Option<bool>,
+    #[serde(alias = "jobs")]
+    pub jobs: Option<usize>,
+    #[serde(
+        alias = "metadata-aliases",
+        alias = "metadata_aliases",
+        alias = "metadataAliases",
+        default,
+        deserialize_with = "crate::types::deserialize_opt_category_tags"
+    )]
+    pub metadata_aliases: Option<std::collections::BTreeMap<String, Vec<String>>>,
     #[serde(alias = "ignore-file", alias = "ignore_file", alias = "ignoreFile")]
     pub ignore_file: Option<String>,
     #[serde(
@@ -315,6 +395,8 @@ struct ConfigFile {
         alias = "imageQuality"
     )]
     pub image_quality: Option<u8>,
+    #[serde(alias = "optimize-png", alias = "optimize_png", alias = "optimizePng")]
+    pub optimize_png: Option<bool>,
     #[serde(alias = "emoji-file", alias = "emoji_file", alias = "emojiFile")]
     pub emoji_file: Option<String>,
     #[serde(alias = "emoji")]
@@ -357,6 +439,8 @@ struct ConfigFile {
     pub ignored_ingredients: Option<Vec<String>>,
     #[serde(alias = "nav-file", alias = "nav_file", alias = "navFile")]
     pub nav_file: Option<String>,
+    #[serde(alias = "prune-nav", alias = "prune_nav", alias = "pruneNav")]
+    pub prune_nav: Option<bool>,
     #[serde(alias = "merge")]
     pub merge: Option<bool>,
 }
@@ -387,7 +471,7 @@ fn default_config_paths(home_dir: Option<&Path>) -> Vec<PathBuf> {
         }
     };
 
-    push_dir(&mut config_paths, Path::new("/etc/cook-docs"));
+    push_dir(&mut config_paths, Path::new("."));
 
     if let Some(home) = home_dir
         && !home.as_os_str().is_empty()
@@ -395,8 +479,154 @@ fn default_config_paths(home_dir: Option<&Path>) -> Vec<PathBuf> {
         push_dir(&mut config_paths, &home.join(".config"));
     }
 
-    push_dir(&mut config_paths, Path::new("."));
+    push_dir(&mut config_paths, Path::new("/etc/cook-docs"));
     config_paths
+}
+
+fn parse_bool_env(var: &str, raw: &str) -> Result<bool, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(format!(
+            "Invalid {} '{}': expected 'true' or 'false'",
+            var, raw
+        )),
+    }
+}
+
+fn parse_word_wrap(source: &str, raw: &str) -> Result<usize, String> {
+    raw.trim().parse::<usize>().map_err(|_| {
+        format!(
+            "Invalid {} '{}': expected a non-negative integer",
+            source, raw
+        )
+    })
+}
+
+fn parse_jobs(source: &str, raw: &str) -> Result<usize, String> {
+    let parsed = raw.trim().parse::<usize>().map_err(|_| {
+        format!(
+            "Invalid {} '{}': expected a positive integer (>= 1)",
+            source, raw
+        )
+    })?;
+    if parsed == 0 {
+        return Err(format!(
+            "Invalid {} '{}': expected a positive integer (>= 1)",
+            source, raw
+        ));
+    }
+    Ok(parsed)
+}
+
+/// Reload configuration directly from an explicit config file (used by watch mode fallback).
+pub fn reload_config_from_file(base: &Config, path: &Path) -> Result<Config, String> {
+    let mut cfg = base.clone();
+    let cf = load_config_file(path)?;
+    if let Some(val) = cf.dry_run {
+        cfg.dry_run = val;
+    }
+    if let Some(val) = cf.jsonify {
+        cfg.jsonify = val;
+    }
+    if let Some(val) = cf.json_array {
+        cfg.json_array = val;
+    }
+    if let Some(val) = cf.jobs {
+        if val == 0 {
+            return Err("Invalid jobs '0': expected a positive integer (>= 1)".to_string());
+        }
+        cfg.jobs = Some(val);
+    }
+    if let Some(val) = cf.metadata_aliases {
+        cfg.metadata_aliases = val;
+    }
+    if let Some(val) = cf.ignore_file {
+        cfg.ignore_file = val;
+    }
+    if let Some(val) = cf.recipe_search_root {
+        cfg.recipe_search_root = val;
+    }
+    if let Some(val) = cf.log_level {
+        cfg.log_level = val;
+    }
+    if let Some(val) = cf.template_files {
+        cfg.template_files = val;
+    }
+    if let Some(val) = cf.word_wrap {
+        cfg.word_wrap = val;
+    }
+    if let Some(val) = cf.output_dir {
+        cfg.output_dir = val;
+    }
+    if let Some(val) = cf.assets_dir {
+        cfg.assets_dir = val;
+    }
+    if let Some(val) = cf.image_ext {
+        cfg.image_ext = normalize_ext(&val);
+    }
+    if let Some(val) = cf.image_ext_map {
+        cfg.image_ext_map = val
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let nk = normalize_ext(&k);
+                let nv = normalize_ext(&v);
+                (!nk.is_empty() && !nv.is_empty()).then_some((nk, nv))
+            })
+            .collect();
+    }
+    if let Some(val) = cf.convert_images {
+        cfg.convert_images = normalize_ext(&val);
+    }
+    if let Some(val) = cf.image_quality {
+        if !(1..=100).contains(&val) {
+            return Err(format!(
+                "Invalid image_quality '{}': expected an integer between 1 and 100",
+                val
+            ));
+        }
+        cfg.image_quality = val;
+    }
+    if let Some(val) = cf.optimize_png {
+        cfg.optimize_png = val;
+    }
+    if let Some(val) = cf.emoji_file {
+        cfg.emoji_file = val;
+    }
+    if let Some(val) = cf.emoji {
+        cfg.emoji = Some(val);
+    }
+    if let Some(val) = cf.weights_file {
+        cfg.weights_file = val;
+    }
+    if let Some(val) = cf.link_dirs {
+        cfg.link_dirs = val;
+    }
+    if let Some(val) = cf.link_in_steps {
+        cfg.link_in_steps = val;
+    }
+    if let Some(val) = cf.category_tags {
+        cfg.category_tags = val;
+    }
+    if let Some(val) = cf.required_metadata {
+        cfg.required_metadata = val;
+    }
+    if let Some(val) = cf.ignored_ingredients_file {
+        cfg.ignored_ingredients_file = val;
+    }
+    if let Some(val) = cf.ignored_ingredients {
+        cfg.ignored_ingredients = val;
+    }
+    if let Some(val) = cf.nav_file {
+        cfg.nav_file = val;
+    }
+    if let Some(val) = cf.prune_nav {
+        cfg.prune_nav = val;
+    }
+    if let Some(val) = cf.merge {
+        cfg.merge = val;
+    }
+    Ok(cfg)
 }
 
 /// Parse CLI args into an actionable command, loading config files and env vars when running normally.
@@ -457,13 +687,14 @@ where
     if let Some(("doctor", sub_matches)) = matches.subcommand() {
         let json = sub_matches.get_flag("json");
         let strict = sub_matches.get_flag("strict");
+        let ignore_warnings = sub_matches.get_flag("ignore-warnings");
         let mut only = Vec::new();
         if let Some(vals) = sub_matches.get_many::<String>("only") {
             for raw_arg in vals {
                 let parts = parse_csv_list(raw_arg);
                 if parts.is_empty() {
                     return Err(
-                        "Empty --only value: expected one or more of syntax, images, metadata, emojis, ignored"
+                        "Empty --only value: expected one or more of syntax, images, metadata, emojis, ignored, nav"
                             .to_string(),
                     );
                 }
@@ -471,6 +702,39 @@ where
                     let kind = crate::doctor::RecipeCheckKind::parse(&part)?;
                     if !only.contains(&kind) {
                         only.push(kind);
+                    }
+                }
+            }
+        }
+        let mut ignore_rules = Vec::new();
+        if let Some(vals) = sub_matches.get_many::<String>("ignore-rule") {
+            for raw_arg in vals {
+                let parts = parse_csv_list(raw_arg);
+                if parts.is_empty() {
+                    return Err("Empty --ignore-rule value".to_string());
+                }
+                for part in parts {
+                    let norm = part.trim().to_ascii_lowercase();
+                    if !ignore_rules.contains(&norm) {
+                        ignore_rules.push(norm);
+                    }
+                }
+            }
+        }
+        let mut strict_only = Vec::new();
+        if let Some(vals) = sub_matches.get_many::<String>("strict-only") {
+            for raw_arg in vals {
+                let parts = parse_csv_list(raw_arg);
+                if parts.is_empty() {
+                    return Err(
+                        "Empty --strict-only value: expected one or more of syntax, images, metadata, emojis, ignored, nav"
+                            .to_string(),
+                    );
+                }
+                for part in parts {
+                    let kind = crate::doctor::RecipeCheckKind::parse(&part)?;
+                    if !strict_only.contains(&kind) {
+                        strict_only.push(kind);
                     }
                 }
             }
@@ -488,6 +752,9 @@ where
             check_recipes,
             strict,
             only,
+            ignore_warnings,
+            ignore_rules,
+            strict_only,
             config_path,
             config_result,
         });
@@ -514,14 +781,16 @@ where
                 .get_one::<u64>("debounce")
                 .unwrap_or(&crate::watch::DEFAULT_DEBOUNCE_MS)
         };
-        let (_, config_result) = resolve_config_with_source(&matches, config_paths, env_get);
+        let (config_path, config_result) =
+            resolve_config_with_source(&matches, config_paths, env_get);
         return Ok(CliAction::Watch {
             config: config_result?,
             debounce_ms,
+            config_path,
         });
     }
 
-    let (_, config_result) = resolve_config_with_source(&matches, config_paths, env_get);
+    let (config_path, config_result) = resolve_config_with_source(&matches, config_paths, env_get);
     let config = config_result?;
     if matches.get_flag("watch") {
         let debounce_ms = *matches
@@ -530,6 +799,7 @@ where
         return Ok(CliAction::Watch {
             config,
             debounce_ms,
+            config_path,
         });
     }
 
@@ -620,6 +890,15 @@ where
         if let Some(val) = config_file.jsonify {
             config.jsonify = val;
         }
+        if let Some(val) = config_file.json_array {
+            config.json_array = val;
+        }
+        if let Some(val) = config_file.jobs {
+            config.jobs = Some(val);
+        }
+        if let Some(val) = config_file.metadata_aliases {
+            config.metadata_aliases = val;
+        }
         if let Some(val) = config_file.ignore_file {
             config.ignore_file = val;
         }
@@ -653,6 +932,9 @@ where
         if let Some(val) = config_file.image_quality {
             config.image_quality = val;
         }
+        if let Some(val) = config_file.optimize_png {
+            config.optimize_png = val;
+        }
         if let Some(val) = config_file.emoji_file {
             config.emoji_file = val;
         }
@@ -683,6 +965,9 @@ where
         if let Some(val) = config_file.nav_file {
             config.nav_file = val;
         }
+        if let Some(val) = config_file.prune_nav {
+            config.prune_nav = val;
+        }
         if let Some(val) = config_file.merge {
             config.merge = val;
         }
@@ -690,10 +975,28 @@ where
 
     // 4. Merge environment variables
     if let Some(val) = env_get("COOK_DOCS_DRY_RUN") {
-        config.dry_run = val.parse().unwrap_or(config.dry_run);
+        match parse_bool_env("COOK_DOCS_DRY_RUN", &val) {
+            Ok(b) => config.dry_run = b,
+            Err(e) => return (resolved_path, Err(e)),
+        }
     }
     if let Some(val) = env_get("COOK_DOCS_JSONIFY") {
-        config.jsonify = val.parse().unwrap_or(config.jsonify);
+        match parse_bool_env("COOK_DOCS_JSONIFY", &val) {
+            Ok(b) => config.jsonify = b,
+            Err(e) => return (resolved_path, Err(e)),
+        }
+    }
+    if let Some(val) = env_get("COOK_DOCS_JSON_ARRAY") {
+        match parse_bool_env("COOK_DOCS_JSON_ARRAY", &val) {
+            Ok(b) => config.json_array = b,
+            Err(e) => return (resolved_path, Err(e)),
+        }
+    }
+    if let Some(val) = env_get("COOK_DOCS_JOBS") {
+        match parse_jobs("COOK_DOCS_JOBS", &val) {
+            Ok(n) => config.jobs = Some(n),
+            Err(e) => return (resolved_path, Err(e)),
+        }
     }
     if let Some(val) = env_get("COOK_DOCS_IGNORE_FILE") {
         config.ignore_file = val;
@@ -708,7 +1011,10 @@ where
         config.template_files = val.split(',').map(|s| s.trim().to_string()).collect();
     }
     if let Some(val) = env_get("COOK_DOCS_WORD_WRAP") {
-        config.word_wrap = val.parse().unwrap_or(config.word_wrap);
+        match parse_word_wrap("COOK_DOCS_WORD_WRAP", &val) {
+            Ok(w) => config.word_wrap = w,
+            Err(e) => return (resolved_path, Err(e)),
+        }
     }
     if let Some(val) = env_get("COOK_DOCS_OUTPUT_DIR") {
         config.output_dir = val;
@@ -742,6 +1048,12 @@ where
             }
         }
     }
+    if let Some(val) = env_get("COOK_DOCS_OPTIMIZE_PNG") {
+        match parse_bool_env("COOK_DOCS_OPTIMIZE_PNG", &val) {
+            Ok(b) => config.optimize_png = b,
+            Err(e) => return (resolved_path, Err(e)),
+        }
+    }
     if let Some(val) = env_get("COOK_DOCS_EMOJI_FILE") {
         config.emoji_file = val;
     }
@@ -752,7 +1064,10 @@ where
         config.link_dirs = parse_csv_list(&val);
     }
     if let Some(val) = env_get("COOK_DOCS_LINK_IN_STEPS") {
-        config.link_in_steps = val.parse().unwrap_or(config.link_in_steps);
+        match parse_bool_env("COOK_DOCS_LINK_IN_STEPS", &val) {
+            Ok(b) => config.link_in_steps = b,
+            Err(e) => return (resolved_path, Err(e)),
+        }
     }
     if let Some(val) = env_get("COOK_DOCS_REQUIRED_METADATA") {
         config.required_metadata = parse_csv_list(&val);
@@ -766,19 +1081,43 @@ where
     if let Some(val) = env_get("COOK_DOCS_NAV_FILE") {
         config.nav_file = val;
     }
+    if let Some(val) = env_get("COOK_DOCS_PRUNE_NAV") {
+        match parse_bool_env("COOK_DOCS_PRUNE_NAV", &val) {
+            Ok(b) => config.prune_nav = b,
+            Err(e) => return (resolved_path, Err(e)),
+        }
+    }
     if let Some(val) = env_get("COOK_DOCS_MERGE") {
-        config.merge = val.parse().unwrap_or(config.merge);
+        match parse_bool_env("COOK_DOCS_MERGE", &val) {
+            Ok(b) => config.merge = b,
+            Err(e) => return (resolved_path, Err(e)),
+        }
     }
     if let Some(val) = env_get("COOK_DOCS_FORCE") {
-        config.force = val.parse().unwrap_or(config.force);
+        match parse_bool_env("COOK_DOCS_FORCE", &val) {
+            Ok(b) => config.force = b,
+            Err(e) => return (resolved_path, Err(e)),
+        }
     }
 
     // 5. Merge CLI arguments
     if matches.value_source("dry-run") == Some(clap::parser::ValueSource::CommandLine) {
         config.dry_run = matches.get_flag("dry-run");
     }
+    if matches.get_flag("no-dry-run") {
+        config.dry_run = false;
+    }
     if matches.value_source("jsonify") == Some(clap::parser::ValueSource::CommandLine) {
         config.jsonify = matches.get_flag("jsonify");
+    }
+    if matches.value_source("json-array") == Some(clap::parser::ValueSource::CommandLine) {
+        config.json_array = matches.get_flag("json-array");
+    }
+    if let Some(val) = matches.get_one::<String>("jobs") {
+        match parse_jobs("jobs", val) {
+            Ok(n) => config.jobs = Some(n),
+            Err(e) => return (resolved_path, Err(e)),
+        }
     }
     if let Some(val) = matches.get_one::<String>("ignore-file") {
         config.ignore_file = val.clone();
@@ -792,11 +1131,11 @@ where
     if let Some(val) = matches.get_one::<String>("template-files") {
         config.template_files = val.split(',').map(|s| s.trim().to_string()).collect();
     }
-    if let Some(parsed) = matches
-        .get_one::<String>("word-wrap")
-        .and_then(|val| val.parse::<usize>().ok())
-    {
-        config.word_wrap = parsed;
+    if let Some(val) = matches.get_one::<String>("word-wrap") {
+        match parse_word_wrap("word_wrap", val) {
+            Ok(w) => config.word_wrap = w,
+            Err(e) => return (resolved_path, Err(e)),
+        }
     }
     if let Some(val) = matches.get_one::<String>("output-dir") {
         config.output_dir = val.clone();
@@ -834,6 +1173,9 @@ where
             }
         }
     }
+    if matches.value_source("optimize-png") == Some(clap::parser::ValueSource::CommandLine) {
+        config.optimize_png = matches.get_flag("optimize-png");
+    }
     if let Some(val) = matches.get_one::<String>("emoji-file") {
         config.emoji_file = val.clone();
     }
@@ -846,6 +1188,9 @@ where
     if matches.value_source("link-in-steps") == Some(clap::parser::ValueSource::CommandLine) {
         config.link_in_steps = matches.get_flag("link-in-steps");
     }
+    if matches.get_flag("no-link-in-steps") {
+        config.link_in_steps = false;
+    }
     if let Some(val) = matches.get_one::<String>("required-metadata") {
         config.required_metadata = parse_csv_list(val);
     }
@@ -855,8 +1200,17 @@ where
     if let Some(val) = matches.get_one::<String>("nav-file") {
         config.nav_file = val.clone();
     }
+    if matches.get_flag("no-nav-sync") {
+        config.nav_file.clear();
+    }
+    if matches.value_source("prune-nav") == Some(clap::parser::ValueSource::CommandLine) {
+        config.prune_nav = matches.get_flag("prune-nav");
+    }
     if matches.value_source("merge") == Some(clap::parser::ValueSource::CommandLine) {
         config.merge = matches.get_flag("merge");
+    }
+    if matches.get_flag("no-merge") {
+        config.merge = false;
     }
     if matches.value_source("force") == Some(clap::parser::ValueSource::CommandLine) {
         config.force = matches.get_flag("force");
@@ -883,6 +1237,12 @@ where
                 "Unsupported convert_images value '{}': currently only 'webp' is supported",
                 config.convert_images
             )),
+        );
+    }
+    if config.jobs == Some(0) {
+        return (
+            resolved_path,
+            Err("Invalid jobs '0': expected a positive integer (>= 1)".to_string()),
         );
     }
     if !(1..=100).contains(&config.image_quality) {
@@ -967,7 +1327,7 @@ outputDir: build
 
         let mut env_map = HashMap::new();
         env_map.insert("COOK_DOCS_DRY_RUN", "false");
-        env_map.insert("COOK_DOCS_JSONIFY", "notabool");
+        env_map.insert("COOK_DOCS_JSONIFY", "true");
         env_map.insert("COOK_DOCS_IGNORE_FILE", ".envignore");
         env_map.insert("COOK_DOCS_RECIPE_SEARCH_ROOT", "env_root");
         env_map.insert("COOK_DOCS_LOG_LEVEL", "warn");
@@ -975,7 +1335,7 @@ outputDir: build
         env_map.insert("COOK_DOCS_WORD_WRAP", "72");
         env_map.insert("COOK_DOCS_OUTPUT_DIR", "env_out");
 
-        let cfg2 = load_config_with(&["cook-docs", "-w", "notanint"], &[cfg_file], |k| {
+        let cfg2 = load_config_with(&["cook-docs"], &[cfg_file], |k| {
             env_map.get(k).map(|s| s.to_string())
         })
         .unwrap();
@@ -1214,6 +1574,7 @@ output_dir = \"toml_out\"
                 if let Some(rest) = trimmed.strip_prefix("# ")
                     && (rest.starts_with("dry_run =")
                         || rest.starts_with("jsonify =")
+                        || rest.starts_with("json_array =")
                         || rest.starts_with("ignore_file =")
                         || rest.starts_with("recipe_search_root =")
                         || rest.starts_with("log_level =")
@@ -1224,6 +1585,7 @@ output_dir = \"toml_out\"
                         || rest.starts_with("image_ext =")
                         || rest.starts_with("convert_images =")
                         || rest.starts_with("image_quality =")
+                        || rest.starts_with("optimize_png =")
                         || rest.starts_with("emoji_file =")
                         || rest.starts_with("weights_file =")
                         || rest.starts_with("link_dirs =")
@@ -1246,6 +1608,7 @@ output_dir = \"toml_out\"
             .expect("uncommented assets/config.example.toml must parse");
         assert_eq!(parsed.dry_run, Some(false));
         assert_eq!(parsed.jsonify, Some(false));
+        assert_eq!(parsed.json_array, Some(false));
         assert_eq!(parsed.ignore_file.as_deref(), Some(".cookdocsignore"));
         assert_eq!(parsed.recipe_search_root.as_deref(), Some("."));
         assert_eq!(parsed.log_level.as_deref(), Some("info"));
@@ -1259,6 +1622,7 @@ output_dir = \"toml_out\"
         assert_eq!(parsed.image_ext.as_deref(), Some(""));
         assert_eq!(parsed.convert_images.as_deref(), Some(""));
         assert_eq!(parsed.image_quality, Some(80));
+        assert_eq!(parsed.optimize_png, Some(false));
         assert_eq!(parsed.emoji_file.as_deref(), Some(""));
         assert_eq!(parsed.weights_file.as_deref(), Some(""));
         assert_eq!(parsed.link_dirs.as_deref(), Some(&[][..]));
@@ -1281,6 +1645,7 @@ output_dir = \"toml_out\"
                     only,
                     config_path,
                     config_result,
+                    ..
                 } => {
                     assert!(!json);
                     assert!(!check_recipes);
@@ -1387,6 +1752,7 @@ output_dir = \"toml_out\"
             CliAction::Watch {
                 config,
                 debounce_ms,
+                ..
             } => {
                 assert_eq!(debounce_ms, crate::watch::DEFAULT_DEBOUNCE_MS);
                 assert!(!config.dry_run);
@@ -1413,6 +1779,7 @@ output_dir = \"toml_out\"
             CliAction::Watch {
                 config,
                 debounce_ms,
+                ..
             } => {
                 assert_eq!(debounce_ms, 150);
                 assert!(config.dry_run);
@@ -1678,7 +2045,7 @@ categoryTags:
     fn test_default_config_paths_uses_home_dir() {
         let with_home = default_config_paths(Some(Path::new("/home/alice")));
         assert_eq!(with_home.len(), 12);
-        assert_eq!(with_home[0], PathBuf::from("/etc/cook-docs/.cookdocs.toml"));
+        assert_eq!(with_home[0], PathBuf::from("./.cookdocs.toml"));
         assert_eq!(
             with_home[4],
             PathBuf::from("/home/alice/.config/.cookdocs.toml")
@@ -1687,7 +2054,7 @@ categoryTags:
             with_home[7],
             PathBuf::from("/home/alice/.config/.cookdocs.json")
         );
-        assert_eq!(with_home[8], PathBuf::from("./.cookdocs.toml"));
+        assert_eq!(with_home[8], PathBuf::from("/etc/cook-docs/.cookdocs.toml"));
 
         let win_home = default_config_paths(Some(Path::new(r"C:\Users\alice")));
         assert_eq!(
@@ -1699,10 +2066,190 @@ categoryTags:
 
         let without_home = default_config_paths(None);
         assert_eq!(without_home.len(), 8);
-        assert_eq!(without_home[4], PathBuf::from("./.cookdocs.toml"));
+        assert_eq!(without_home[0], PathBuf::from("./.cookdocs.toml"));
+        assert_eq!(
+            without_home[4],
+            PathBuf::from("/etc/cook-docs/.cookdocs.toml")
+        );
 
         let empty_home = default_config_paths(Some(Path::new("")));
         assert_eq!(empty_home, without_home);
+    }
+
+    #[test]
+    fn test_local_config_precedence_over_home_config() {
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("cook_docs_cfg_prec_{}_{}", std::process::id(), id));
+        let local_cfg = dir.join("local.toml");
+        let home_cfg = dir.join("home.toml");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&local_cfg, "word_wrap = 77\n").unwrap();
+        fs::write(&home_cfg, "word_wrap = 42\n").unwrap();
+
+        let cfg = load_config_with(&["cook-docs"], &[local_cfg, home_cfg], |_| None).unwrap();
+        assert_eq!(cfg.word_wrap, 77);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_invalid_word_wrap_and_bool_env_vars_fail_fast() {
+        let err = load_config_with(&["cook-docs", "--word-wrap", "notanumber"], &[], |_| None)
+            .unwrap_err();
+        assert!(err.contains("word_wrap"), "got: {err}");
+
+        let err = load_config_with(&["cook-docs", "--word-wrap=-5"], &[], |_| None).unwrap_err();
+        assert!(err.contains("word_wrap"), "got: {err}");
+
+        let err = load_config_with(&["cook-docs"], &[], |k| {
+            (k == "COOK_DOCS_WORD_WRAP").then(|| "abc".to_string())
+        })
+        .unwrap_err();
+        assert!(err.contains("COOK_DOCS_WORD_WRAP"), "got: {err}");
+
+        for (var, val) in [
+            ("COOK_DOCS_MERGE", "yes"),
+            ("COOK_DOCS_JSONIFY", "notabool"),
+            ("COOK_DOCS_DRY_RUN", "1"),
+            ("COOK_DOCS_LINK_IN_STEPS", "nope"),
+            ("COOK_DOCS_FORCE", "invalid"),
+            ("COOK_DOCS_OPTIMIZE_PNG", "maybe"),
+        ] {
+            let err =
+                load_config_with(&["cook-docs"], &[], |k| (k == var).then(|| val.to_string()))
+                    .unwrap_err();
+            assert!(err.contains(var), "expected {var} in err: {err}");
+        }
+
+        let cfg = load_config_with(&["cook-docs"], &[], |k| match k {
+            "COOK_DOCS_MERGE" => Some(" TRUE ".to_string()),
+            "COOK_DOCS_DRY_RUN" => Some(" False ".to_string()),
+            _ => None,
+        })
+        .unwrap();
+        assert!(cfg.merge);
+        assert!(!cfg.dry_run);
+    }
+
+    #[test]
+    fn test_optimize_png_config_env_and_cli_precedence() {
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("cook_docs_opt_png_{}_{}", std::process::id(), id));
+        let cfg_file = dir.join(".cookdocs.toml");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&cfg_file, "optimize_png = true\n").unwrap();
+
+        let cfg =
+            load_config_with(&["cook-docs"], std::slice::from_ref(&cfg_file), |_| None).unwrap();
+        assert!(cfg.optimize_png);
+
+        let cfg_env = load_config_with(&["cook-docs"], std::slice::from_ref(&cfg_file), |k| {
+            (k == "COOK_DOCS_OPTIMIZE_PNG").then(|| "false".to_string())
+        })
+        .unwrap();
+        assert!(!cfg_env.optimize_png);
+
+        let cfg_cli = load_config_with(
+            &["cook-docs", "--optimize-png"],
+            std::slice::from_ref(&cfg_file),
+            |k| (k == "COOK_DOCS_OPTIMIZE_PNG").then(|| "false".to_string()),
+        )
+        .unwrap();
+        assert!(cfg_cli.optimize_png);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_wave4_negation_flags_jobs_json_array_and_metadata_aliases() {
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("cook_docs_wave4_cfg_{}_{}", std::process::id(), id));
+        let cfg_file = dir.join(".cookdocs.toml");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            &cfg_file,
+            "\
+dry_run = true
+merge = true
+link_in_steps = true
+nav_file = \"zensical.toml\"
+jobs = 4
+json_array = false
+
+[metadata_aliases]
+serves = [\"yield\", \"portion\"]
+chef = \"author\"
+",
+        )
+        .unwrap();
+
+        let cfg =
+            load_config_with(&["cook-docs"], std::slice::from_ref(&cfg_file), |_| None).unwrap();
+        assert!(cfg.dry_run);
+        assert!(cfg.merge);
+        assert!(cfg.link_in_steps);
+        assert_eq!(cfg.nav_file, "zensical.toml");
+        assert_eq!(cfg.jobs, Some(4));
+        assert!(!cfg.json_array);
+        assert_eq!(
+            cfg.metadata_aliases.get("serves"),
+            Some(&vec!["yield".to_string(), "portion".to_string()])
+        );
+        assert_eq!(
+            cfg.metadata_aliases.get("chef"),
+            Some(&vec!["author".to_string()])
+        );
+
+        let env_fn = |k: &str| match k {
+            "COOK_DOCS_DRY_RUN" => Some("true".to_string()),
+            "COOK_DOCS_MERGE" => Some("true".to_string()),
+            "COOK_DOCS_LINK_IN_STEPS" => Some("true".to_string()),
+            "COOK_DOCS_NAV_FILE" => Some("mkdocs.yml".to_string()),
+            "COOK_DOCS_JOBS" => Some("3".to_string()),
+            "COOK_DOCS_JSON_ARRAY" => Some("true".to_string()),
+            _ => None,
+        };
+        let cfg_neg = load_config_with(
+            &[
+                "cook-docs",
+                "--no-dry-run",
+                "--no-merge",
+                "--no-link-in-steps",
+                "--no-nav-sync",
+                "--jobs",
+                "2",
+            ],
+            std::slice::from_ref(&cfg_file),
+            env_fn,
+        )
+        .unwrap();
+        assert!(!cfg_neg.dry_run);
+        assert!(!cfg_neg.merge);
+        assert!(!cfg_neg.link_in_steps);
+        assert!(cfg_neg.nav_file.is_empty());
+        assert_eq!(cfg_neg.jobs, Some(2));
+        assert!(cfg_neg.json_array);
+
+        assert!(load_config_with(&["cook-docs", "--merge", "--no-merge"], &[], |_| None).is_err());
+        assert!(load_config_with(&["cook-docs", "--jobs", "0"], &[], |_| None).is_err());
+        assert!(load_config_with(&["cook-docs", "--jobs", "abc"], &[], |_| None).is_err());
+        assert!(
+            load_config_with(&["cook-docs"], &[], |k| {
+                (k == "COOK_DOCS_JOBS").then(|| "0".to_string())
+            })
+            .is_err()
+        );
+        assert!(
+            load_config_with(&["cook-docs"], &[], |k| {
+                (k == "COOK_DOCS_JSON_ARRAY").then(|| "nope".to_string())
+            })
+            .is_err()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2055,5 +2602,71 @@ jpeg = "webp"
         }
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_wave5_prune_nav_and_doctor_filter_flags() {
+        let cfg = load_config_with(&["cook-docs", "--prune-nav"], &[], |_| None).unwrap();
+        assert!(cfg.prune_nav);
+
+        let cfg_env = load_config_with(&["cook-docs"], &[], |k| {
+            (k == "COOK_DOCS_PRUNE_NAV").then(|| "true".to_string())
+        })
+        .unwrap();
+        assert!(cfg_env.prune_nav);
+
+        assert!(
+            load_config_with(&["cook-docs"], &[], |k| {
+                (k == "COOK_DOCS_PRUNE_NAV").then(|| "nope".to_string())
+            })
+            .is_err()
+        );
+
+        let action = load_action_with(
+            &[
+                "cook-docs",
+                "doctor",
+                "--only",
+                "nav,syntax",
+                "--ignore-warnings",
+                "--ignore-rule",
+                "deprecated_metadata_syntax,recipe_images",
+                "--strict-only",
+                "emojis,nav",
+            ],
+            &[],
+            |_| None,
+        )
+        .unwrap();
+        match action {
+            CliAction::Doctor {
+                only,
+                ignore_warnings,
+                ignore_rules,
+                strict_only,
+                ..
+            } => {
+                assert_eq!(
+                    only,
+                    vec![
+                        crate::doctor::RecipeCheckKind::Nav,
+                        crate::doctor::RecipeCheckKind::Syntax
+                    ]
+                );
+                assert!(ignore_warnings);
+                assert_eq!(
+                    ignore_rules,
+                    vec!["deprecated_metadata_syntax", "recipe_images"]
+                );
+                assert_eq!(
+                    strict_only,
+                    vec![
+                        crate::doctor::RecipeCheckKind::Emojis,
+                        crate::doctor::RecipeCheckKind::Nav
+                    ]
+                );
+            }
+            other => panic!("expected Doctor action, got {other:?}"),
+        }
     }
 }

@@ -18,8 +18,9 @@ A fast Rust CLI for automatically generating Markdown documentation from [Cookla
     ```
 
 === "APT"
+    After adding [nicholaswilde.io/apt](https://nicholaswilde.io/apt) (see [Installation](installation.md)):
+
     ```bash
-    # After adding https://nicholaswilde.io/apt (see Installation page)
     sudo apt update && sudo apt install cook-docs
     ```
 

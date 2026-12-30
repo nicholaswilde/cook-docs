@@ -66,6 +66,27 @@ Once installed, you can upgrade in place with:
 cook-docs self-update
 ```
 
+## :whale: Docker
+
+Multi-arch container images (`linux/amd64`, `linux/arm64`) are published to GitHub Container Registry with `cwebp` preinstalled for `--convert-webp`:
+
+```bash
+docker pull ghcr.io/nicholaswilde/cook-docs:latest
+```
+
+Mount your recipes directory to `/recipes` and pass your host UID/GID so generated Markdown files stay owned by you:
+
+```bash
+# Render recipes in the current directory
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/recipes" ghcr.io/nicholaswilde/cook-docs
+
+# Preview generated Markdown without writing files
+docker run --rm -v "$PWD:/recipes:ro" ghcr.io/nicholaswilde/cook-docs --dry-run
+
+# Validate recipe syntax with doctor
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/recipes:ro" ghcr.io/nicholaswilde/cook-docs -o /tmp doctor --check-recipes --only syntax --strict
+```
+
 ## :crab: Build or Install from Source
 
 Requires a [Rust toolchain](https://rustup.rs/) (Rust Edition 2024).
