@@ -2490,14 +2490,29 @@ fn regression_image_ext_map_and_convert_images_cli() {
         "stderr: {}",
         String::from_utf8_lossy(&out_conv.stderr)
     );
-    assert_eq!(
-        fs::read_to_string(dir.path().join("docs_conv/pie.md")).unwrap(),
-        "slug=pie.webp\n"
-    );
-    assert_eq!(
-        fs::read_to_string(dir.path().join("docs_conv/tart.md")).unwrap(),
-        "slug=tart.webp\n"
-    );
+    let has_cwebp = Command::new("cwebp")
+        .arg("-version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if has_cwebp {
+        assert_eq!(
+            fs::read_to_string(dir.path().join("docs_conv/pie.md")).unwrap(),
+            "slug=pie.webp\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("docs_conv/tart.md")).unwrap(),
+            "slug=tart.webp\n"
+        );
+    } else {
+        assert_eq!(
+            fs::read_to_string(dir.path().join("docs_conv/pie.md")).unwrap(),
+            "slug=pie.jpg\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("docs_conv/tart.md")).unwrap(),
+            "slug=tart.jpeg\n"
+        );
+    }
     assert_eq!(
         fs::read_to_string(dir.path().join("docs_conv/cake.md")).unwrap(),
         "slug=cake.png\n"
@@ -2515,10 +2530,6 @@ fn regression_image_ext_map_and_convert_images_cli() {
         b"webp-bytes"
     );
 
-    let has_cwebp = Command::new("cwebp")
-        .arg("-version")
-        .output()
-        .is_ok_and(|o| o.status.success());
     if has_cwebp {
         for stem in ["pie", "tart"] {
             let bytes = fs::read(dir.path().join(format!("assets_conv/{stem}.webp"))).unwrap();
@@ -2528,6 +2539,17 @@ fn regression_image_ext_map_and_convert_images_cli() {
         }
         assert!(!dir.path().join("assets_conv/pie.jpg").exists());
         assert!(!dir.path().join("assets_conv/tart.jpeg").exists());
+    } else {
+        assert_eq!(
+            fs::read(dir.path().join("assets_conv/pie.jpg")).unwrap(),
+            TINY_JPEG
+        );
+        assert_eq!(
+            fs::read(dir.path().join("assets_conv/tart.jpeg")).unwrap(),
+            TINY_JPEG
+        );
+        assert!(!dir.path().join("assets_conv/pie.webp").exists());
+        assert!(!dir.path().join("assets_conv/tart.webp").exists());
     }
 }
 
@@ -3293,8 +3315,8 @@ fn regression_wave4_negation_flags_jobs_and_json_array() {
     fs::write(
         &cfg_path,
         format!(
-            "dry_run = true\nmerge = true\nlink_in_steps = true\nnav_file = \"{}\"\n",
-            nav_path.to_string_lossy()
+            "dry_run = true\nmerge = true\nlink_in_steps = true\nnav_file = {:?}\n",
+            nav_path
         ),
     )
     .unwrap();
