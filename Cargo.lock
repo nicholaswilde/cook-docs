@@ -344,7 +344,7 @@ dependencies = [
 
 [[package]]
 name = "cook-docs"
-version = "0.9.8"
+version = "0.10.0"
 dependencies = [
  "clap",
  "clap_complete",
