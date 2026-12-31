@@ -128,12 +128,13 @@ cook-docs watch -c ./cook -o ./docs --nav-file ./zensical.toml
 
 # Standalone navigation operations (no recipe render pass required):
 cook-docs -c ./cook -o ./docs --nav-file ./zensical.toml nav audit --strict --include-unbacked-docs --json
+cook-docs -c ./cook -o ./docs --nav-file ./zensical.toml nav audit --ignore-rule nav_missing --strict-only nav_duplicate --include-unbacked-docs --ignore-unbacked "notes/**" --json
 cook-docs --nav-file ./zensical.toml --dry-run nav dedupe
 cook-docs --nav-file ./zensical.toml nav prune --json
 cook-docs -c ./cook -o ./docs --nav-file ./zensical.toml nav sync --prune
 ```
 
-`cook-docs` locates the most specific matching category or subcategory list (matching existing leaf paths first, then section names, then parent categories), cleans up stale entries when recipes move across sections, optionally removes broken local links with `--prune-nav` (or standalone `nav prune`), deduplicates repeated entries (`nav dedupe`), sorts leaves alphabetically, and preserves comments and unrelated configuration sections.
+`cook-docs` locates the most specific matching category or subcategory list (matching existing leaf paths first, then section names, then parent categories), cleans up stale entries when recipes move across sections, optionally removes broken local links with `--prune-nav` (or standalone `nav prune`), deduplicates repeated entries (`nav dedupe`), sorts leaves alphabetically, and preserves comments and unrelated configuration sections. Standalone `nav sync` skips `.cook` files without a rendered Markdown file in `docs_dir`, preserves curated display titles when `rel_path` matches, and never replaces an existing working `rel_path` on disk with a nonexistent derived path. Standalone `nav audit` supports `--ignore-rule`, `--strict-only` (`nav_broken`, `nav_duplicate`, `nav_missing`, `nav_unbacked`), and `--ignore-unbacked` globs (merged with `nav_ignore`; `README.md` is ignored by default).
 
 ## :stethoscope: Doctor Diagnostics
 
@@ -158,6 +159,8 @@ cook-docs -c ./cook --ignored-ingredients-file ./cook/config/ignored_ingredients
 cook-docs -c ./cook --emoji-file ./includes/emoji.yaml doctor --only syntax,emojis --ignore-rule deprecated_metadata_syntax,unsupported_metadata_value --strict-only emojis --json
 # Audit nav integrity (broken, duplicate, missing, unbacked), ignoring missing legacy entries while failing on duplicates:
 cook-docs -c ./cook -o ./docs --nav-file ./zensical.toml doctor --only nav --ignore-rule nav_missing --strict-only nav_duplicate --include-unbacked-docs --json
+# Disable image conversion/PNG optimization checks in doctor-only CI without installing cwebp/oxipng:
+cook-docs -c ./cook --no-convert-images --no-optimize-png doctor --strict
 ```
 
 Recipe and nav checks cover:

@@ -23,7 +23,7 @@ Here is a list of the supported parameters:
 | --assets-dir string             | COOK_DOCS_ASSETS_DIR         | assets_dir       | ""                 | optional directory to copy companion recipe images into (slug-named)                             |
 | --image-ext string              | COOK_DOCS_IMAGE_EXT          | image_ext        | ""                 | optional image extension override for `Info.ImageSlug` (e.g. `webp`)                             |
 | --image-ext-map pairs           | COOK_DOCS_IMAGE_EXT_MAP      | image_ext_map    | `{}`               | per-extension `src=dst` mapping for `Info.ImageSlug` (e.g. `jpg=webp,jpeg=webp`)                 |
-| --convert-images format         | COOK_DOCS_CONVERT_IMAGES     | convert_images   | ""                 | convert matching companion images into `--assets-dir` (`webp` via `cwebp`; pure-Rust recovery for truncated JPEGs; skips up-to-date files unless `--force`; falls back to source ext on failure) |
+| --convert-images format / --no-convert-images | COOK_DOCS_CONVERT_IMAGES | convert_images | "" | convert matching companion images into `--assets-dir` (`webp` via `cwebp`; pure-Rust recovery for truncated JPEGs; skips up-to-date files unless `--force`; falls back to source ext on failure; `--no-convert-images` overrides config/env) |
 | --image-quality int             | COOK_DOCS_IMAGE_QUALITY      | image_quality    | 80                 | output quality (`1`–`100`) for `--convert-images`                                                |
 | --optimize-png / --no-optimize-png | COOK_DOCS_OPTIMIZE_PNG    | optimize_png     | false              | optimize copied `.png` companion images using `oxipng` when available (`--no-optimize-png` overrides config/env) |
 | --optimize-png-level 0-6        | COOK_DOCS_OPTIMIZE_PNG_LEVEL | optimize_png_level | unset            | optional `oxipng` optimization level preset (`0`–`6`) passed via `-o <level>`                    |
@@ -33,6 +33,7 @@ Here is a list of the supported parameters:
 | --link-dirs strings             | COOK_DOCS_LINK_DIRS          | link_dirs        | `[]`               | comma-separated recipe subdirectories eligible for `linkRecipe` cross-linking                    |
 | --link-in-steps / --no-link-in-steps | COOK_DOCS_LINK_IN_STEPS | link_in_steps    | false              | cross-link matching `@ingredient` AST spans (`--no-link-in-steps` overrides config/env)          |
 | N/A                             | N/A                          | ingredient_aliases | `{}`             | canonical recipe name/slug -> alias lists used by `linkRecipe` and `link_in_steps`               |
+| N/A                             | COOK_DOCS_CANONICAL_ALIAS_TEXT | canonical_alias_text | false          | render canonical recipe title as link text for aliased ingredients                               |
 | N/A                             | N/A                          | category_tags    | `{}`               | mapping of relative category directory paths to default tag lists (`Info.DefaultTags`/`Info.Tags`) |
 | N/A                             | N/A                          | metadata_aliases | built-in groups    | extra canonical metadata key aliases merged with built-in `serves`/`total_time`/`prep_time`/`cook_time` |
 | --required-metadata strings     | COOK_DOCS_REQUIRED_METADATA  | required_metadata | `[]`              | comma-separated metadata keys required by `cook-docs doctor --check-recipes`                     |
@@ -40,6 +41,7 @@ Here is a list of the supported parameters:
 | N/A                             | COOK_DOCS_IGNORED_INGREDIENTS | ignored_ingredients | `[]`            | inline list of ignored ingredients (merged with `ignored_ingredients_file`)                      |
 | --nav-file path / --no-nav-sync | COOK_DOCS_NAV_FILE           | nav_file         | ""                 | optional Zensical/MkDocs nav file to sync (`--no-nav-sync` disables config/env)                  |
 | --prune-nav / --no-prune-nav    | COOK_DOCS_PRUNE_NAV          | prune_nav        | false              | remove broken local Markdown entries from `--nav-file` during sync (`--no-prune-nav` overrides config/env) |
+| N/A                             | COOK_DOCS_NAV_IGNORE         | nav_ignore       | `[]`               | glob patterns ignored when scanning unbacked docs (`README.md` is ignored by default; merged with `nav audit --ignore-unbacked`) |
 | --merge / --no-merge            | COOK_DOCS_MERGE              | merge            | false              | non-destructively merge into existing Markdown (`--no-merge` overrides config/env)               |
 | --force                         | COOK_DOCS_FORCE              | N/A              | false              | force full overwrite of existing Markdown files even when `--merge` / `merge` is enabled         |
 | -c, --recipe-search-root string | COOK_DOCS_RECIPE_SEARCH_ROOT | recipe_search_root | .                | directory to search recursively within for recipes (and base root for mirrored output paths)     |
@@ -83,6 +85,7 @@ link_in_steps = false
 log_level = "info"
 merge = false
 nav_file = ""
+nav_ignore = []
 optimize_png = false
 output_dir = ""
 recipe_search_root = "."
@@ -236,11 +239,12 @@ desserts = ["dessert"]
 
 ## Ingredient Cross-Link Aliases (`ingredient_aliases`)
 
-Map canonical recipe names or slugs to alias lists so `linkRecipe` and `link_in_steps` link ingredient synonyms without external post-processing. Real recipe filenames always take precedence over aliases, self-links are still excluded, and unknown canonical targets are ignored:
+Map canonical recipe names or slugs to alias lists so `linkRecipe` and `link_in_steps` link ingredient synonyms without external post-processing. Real recipe filenames always take precedence over aliases, self-links are still excluded, and unknown canonical targets create no links (`cook-docs doctor` warns with rule `unresolved_ingredient_alias`). Aliases without their own ingredient emoji inherit the canonical recipe's emoji. Set `canonical_alias_text = true` to render the canonical recipe title as link text (e.g. `@shrimp paste{}` -> `[Vegetarian Terasi](../sauces/vegetarian-terasi.md)`):
 
 ```toml title=".cookdocs.toml"
 link_dirs = ["sauces"]
 link_in_steps = true
+canonical_alias_text = false
 
 [ingredient_aliases]
 "vegetarian terasi" = ["terasi", "shrimp paste", "belacan"]

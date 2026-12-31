@@ -3206,9 +3206,9 @@ fn regression_wave3_timers_metadata_images_ingredients_and_cookware() {
         !timers_md.contains("0.333333"),
         "raw fraction float leaked:\n{timers_md}"
     );
-    // 10 + 20 + 0.5 + 10 + 60 + 5 = 105.5 min = 1.76 hours
+    // 10 + 20 + 0.5 + 10 + 60 + 5 = 105.5 min ≈ 1 hour 46 minutes
     assert!(
-        timers_md.contains("1.76 hours"),
+        timers_md.contains("1 hour 46 minutes"),
         "expected summed total time in:\n{timers_md}"
     );
 
@@ -4155,5 +4155,431 @@ link_in_steps = true
     assert!(
         self_md.contains("Toast terasi substitute"),
         "self alias stays plain text:\n{self_md}"
+    );
+}
+
+#[test]
+fn regression_wave1_nav_sync_skips_uncompiled_and_preserves_titles_and_valid_paths() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+
+    let dir = TempDir::new("wave1_nav_sync_safety");
+    let cook = dir.path().join("cook");
+    let docs = dir.path().join("docs");
+    fs::create_dir_all(cook.join("main")).unwrap();
+    fs::create_dir_all(cook.join("desserts/cake")).unwrap();
+    fs::create_dir_all(cook.join("breads")).unwrap();
+    fs::create_dir_all(docs.join("main")).unwrap();
+    fs::create_dir_all(docs.join("desserts/cake")).unwrap();
+    fs::create_dir_all(docs.join("breads")).unwrap();
+
+    fs::write(cook.join("main/Real Dish.cook"), "Cook @salt{1%tsp}.\n").unwrap();
+    fs::write(
+        cook.join("main/Uncompiled Dish.cook"),
+        "Cook @pepper{1%tsp}.\n",
+    )
+    .unwrap();
+    fs::write(
+        cook.join("desserts/cake/Oma's Spekkoek.cook"),
+        "Bake @butter{1%cup}.\n",
+    )
+    .unwrap();
+    fs::write(
+        cook.join("breads/Big and Bubbly Focaccia.cook"),
+        "Bake @flour{500%g}.\n",
+    )
+    .unwrap();
+
+    fs::write(docs.join("main/real-dish.md"), "# Real Dish\n").unwrap();
+    fs::write(
+        docs.join("desserts/cake/omas-spekkoek.md"),
+        "# Oma's Spekkoek\n",
+    )
+    .unwrap();
+    fs::write(
+        docs.join("breads/big-and-bubbly-focaccia.md"),
+        "# Big & Bubbly Focaccia\n",
+    )
+    .unwrap();
+
+    let nav_path = dir.path().join("zensical.toml");
+    fs::write(
+        &nav_path,
+        r#"[project]
+site_name = "Recipes"
+docs_dir = "docs"
+
+[[project.nav]]
+Main = [
+  { "Ghost" = "main/ghost.md" },
+]
+
+[[project.nav]]
+Desserts = [
+  { "Oma's Spekkoek" = "desserts/cake/omas-spekkoek.md" },
+]
+
+[[project.nav]]
+Breads = [
+  { "Big & Bubbly Focaccia" = "breads/big-and-bubbly-focaccia.md" },
+]
+"#,
+    )
+    .unwrap();
+
+    let sync_out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            "cook",
+            "-o",
+            "docs",
+            "--nav-file",
+            "zensical.toml",
+            "nav",
+            "sync",
+            "--prune",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        sync_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&sync_out.stderr)
+    );
+
+    let nav_content = fs::read_to_string(&nav_path).unwrap();
+    assert!(
+        nav_content.contains("main/real-dish.md"),
+        "nav_content:\n{nav_content}"
+    );
+    assert!(
+        !nav_content.contains("main/uncompiled-dish.md")
+            && !nav_content.contains("Uncompiled Dish"),
+        "uncompiled dish should not be inserted:\n{nav_content}"
+    );
+    assert!(
+        !nav_content.contains("main/ghost.md"),
+        "ghost should be pruned:\n{nav_content}"
+    );
+    assert!(
+        nav_content.contains("desserts/cake/omas-spekkoek.md")
+            && !nav_content.contains("oma's-spekkoek.md"),
+        "working path should be preserved:\n{nav_content}"
+    );
+    assert!(
+        nav_content.contains(r#""Big & Bubbly Focaccia""#),
+        "curated title should be preserved:\n{nav_content}"
+    );
+
+    let audit_out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            "cook",
+            "-o",
+            "docs",
+            "--nav-file",
+            "zensical.toml",
+            "nav",
+            "audit",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        audit_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&audit_out.stderr)
+    );
+    let audit_json: serde_json::Value = serde_json::from_slice(&audit_out.stdout).unwrap();
+    assert_eq!(audit_json["healthy"], true, "audit_json: {audit_json}");
+    assert!(
+        audit_json["broken_entries"].as_array().unwrap().is_empty(),
+        "audit_json: {audit_json}"
+    );
+}
+
+#[test]
+fn regression_wave2_nav_audit_filters_doctor_ok_and_no_convert_images() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+
+    let dir = TempDir::new("wave2_nav_doctor_cli");
+    let cook = dir.path().join("cook");
+    let docs = dir.path().join("docs");
+    fs::create_dir_all(cook.join("breads")).unwrap();
+    fs::create_dir_all(docs.join("breads")).unwrap();
+    fs::create_dir_all(docs.join("notes")).unwrap();
+
+    fs::write(cook.join("breads/Sourdough.cook"), "Mix @flour{500%g}.\n").unwrap();
+    fs::write(cook.join("breads/Missing.cook"), "Mix @water{300%g}.\n").unwrap();
+    fs::write(docs.join("breads/sourdough.md"), "# Sourdough\n").unwrap();
+    fs::write(docs.join("README.md"), "# Docs\n").unwrap();
+    fs::write(docs.join("notes/unlinked.md"), "# Note\n").unwrap();
+
+    let cfg_path = dir.path().join(".cookdocs.toml");
+    fs::write(&cfg_path, "convert_images = \"webp\"\n").unwrap();
+
+    // #130: --no-convert-images overrides convert_images = "webp" for doctor-only CI
+    let doc_no_webp = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-C",
+            &cfg_path.to_string_lossy(),
+            "--no-convert-images",
+            "-c",
+            "cook",
+            "doctor",
+            "--strict",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        doc_no_webp.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&doc_no_webp.stdout),
+        String::from_utf8_lossy(&doc_no_webp.stderr)
+    );
+    let doc_no_webp_json: serde_json::Value = serde_json::from_slice(&doc_no_webp.stdout).unwrap();
+    assert!(
+        !doc_no_webp_json["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["category"] == "convert_images"),
+        "expected no convert_images check: {doc_no_webp_json}"
+    );
+
+    let nav_path = dir.path().join("zensical.toml");
+    fs::write(
+        &nav_path,
+        r#"[project]
+docs_dir = "docs"
+nav = [
+  { Breads = [
+    { Sourdough = "breads/sourdough.md" },
+    { Sourdough = "breads/sourdough.md" },
+  ] },
+]
+"#,
+    )
+    .unwrap();
+
+    // #129: nav audit with --ignore-rule, --strict-only, --ignore-unbacked
+    let audit_fail = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            "cook",
+            "-o",
+            "docs",
+            "--nav-file",
+            "zensical.toml",
+            "nav",
+            "audit",
+            "--include-unbacked-docs",
+            "--ignore-rule",
+            "nav_missing",
+            "--strict-only",
+            "nav_duplicate",
+            "--ignore-unbacked",
+            "notes/**",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(!audit_fail.status.success());
+    let fail_json: serde_json::Value = serde_json::from_slice(&audit_fail.stdout).unwrap();
+    assert_eq!(fail_json["healthy"], false, "{fail_json}");
+    assert_eq!(fail_json["missing_entries"], serde_json::json!([]));
+    assert_eq!(fail_json["unbacked_docs"], serde_json::json!([]));
+    assert_eq!(fail_json["duplicate_entries"].as_array().unwrap().len(), 1);
+
+    let audit_ok = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            "cook",
+            "-o",
+            "docs",
+            "--nav-file",
+            "zensical.toml",
+            "nav",
+            "audit",
+            "--include-unbacked-docs",
+            "--ignore-rule",
+            "nav_missing,nav_duplicate",
+            "--strict",
+            "--ignore-unbacked",
+            "notes/**",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        audit_ok.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&audit_ok.stdout),
+        String::from_utf8_lossy(&audit_ok.stderr)
+    );
+    let ok_json: serde_json::Value = serde_json::from_slice(&audit_ok.stdout).unwrap();
+    assert_eq!(ok_json["healthy"], true, "{ok_json}");
+    assert_eq!(ok_json["broken_entries"], serde_json::json!([]));
+    assert_eq!(ok_json["duplicate_entries"], serde_json::json!([]));
+    assert_eq!(ok_json["missing_entries"], serde_json::json!([]));
+    assert_eq!(ok_json["unbacked_docs"], serde_json::json!([]));
+
+    // #132: doctor --only nav emits [OK] Nav integrity valid: when no findings remain after filtering
+    fs::write(
+        &nav_path,
+        r#"[project]
+docs_dir = "docs"
+nav = [
+  { Breads = [
+    { Sourdough = "breads/sourdough.md" },
+  ] },
+]
+"#,
+    )
+    .unwrap();
+    let doc_nav_ok = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            "cook",
+            "-o",
+            "docs",
+            "--nav-file",
+            "zensical.toml",
+            "doctor",
+            "--only",
+            "nav",
+            "--ignore-rule",
+            "nav_missing",
+        ],
+        &[],
+    );
+    assert!(
+        doc_nav_ok.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&doc_nav_ok.stderr)
+    );
+    let doc_nav_stdout = String::from_utf8_lossy(&doc_nav_ok.stdout);
+    assert!(
+        doc_nav_stdout.contains("[OK]    Nav integrity valid:"),
+        "stdout:\n{doc_nav_stdout}"
+    );
+}
+
+#[test]
+fn regression_wave3_ingredient_alias_doctor_emoji_and_canonical_text() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+
+    let dir = TempDir::new("wave3_alias_cli");
+    let cook = dir.path().join("cook");
+    let docs = dir.path().join("docs");
+    fs::create_dir_all(cook.join("sauces")).unwrap();
+    fs::create_dir_all(cook.join("mains")).unwrap();
+    fs::write(
+        cook.join("sauces/Vegetarian Terasi.cook"),
+        "Mix @miso{1%tbsp}.\n",
+    )
+    .unwrap();
+    fs::write(
+        cook.join("mains/Nasi Goreng.cook"),
+        "Fry @shrimp paste{1%tsp}.\n",
+    )
+    .unwrap();
+
+    let cfg_path = dir.path().join(".cookdocs.toml");
+    fs::write(
+        &cfg_path,
+        "\
+link_dirs = [\"sauces\"]
+link_in_steps = true
+canonical_alias_text = true
+
+[emoji]
+ingredients = { \"🦐\" = [\"vegetarian terasi\"] }
+
+[ingredient_aliases]
+\"vegetarian terasi\" = [\"shrimp paste\"]
+\"vegan terasi\" = [\"belacan\"]
+",
+    )
+    .unwrap();
+
+    // Doctor flags typo'd canonical key
+    let doc = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-C",
+            &cfg_path.to_string_lossy(),
+            "-c",
+            "cook",
+            "doctor",
+            "--json",
+        ],
+        &[],
+    );
+    let doc_json: serde_json::Value = serde_json::from_slice(&doc.stdout).unwrap();
+    assert!(
+        doc_json["checks"].as_array().unwrap().iter().any(|c| {
+            c["category"] == "ingredient_aliases"
+                && c["details"]["rule"] == "unresolved_ingredient_alias"
+                && c["details"]["canonical"] == "vegan terasi"
+        }),
+        "{doc_json}"
+    );
+
+    // Render: canonical display text in ingredient list + steps, emoji fallback for alias
+    fs::write(
+        cook.join("mains/custom.gotmpl"),
+        "{{ range .Ingredients }}{{ emoji \"ingredient\" .Name }} {{ linkRecipe .Name }}\n{{ end }}{{ range .Steps }}{{ .Directions }}\n{{ end }}",
+    )
+    .unwrap();
+    let out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-C",
+            &cfg_path.to_string_lossy(),
+            "-c",
+            &cook.to_string_lossy(),
+            "-o",
+            &docs.to_string_lossy(),
+            "-t",
+            "custom.gotmpl",
+            &cook.join("mains/Nasi Goreng.cook").to_string_lossy(),
+        ],
+        &[],
+    );
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let md = fs::read_to_string(docs.join("mains/nasi-goreng.md")).unwrap();
+    assert!(
+        md.contains("🦐 [Vegetarian Terasi](../sauces/vegetarian-terasi.md)"),
+        "md:\n{md}"
+    );
+    assert!(
+        md.contains("Fry [Vegetarian Terasi](../sauces/vegetarian-terasi.md)."),
+        "md:\n{md}"
     );
 }

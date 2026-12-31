@@ -249,6 +249,15 @@ pub struct Config {
     )]
     pub ingredient_aliases: BTreeMap<String, Vec<String>>,
     #[serde(
+        rename = "CanonicalAliasText",
+        alias = "canonical-alias-text",
+        alias = "canonical_alias_text",
+        alias = "canonicalAliasText",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub canonical_alias_text: bool,
+    #[serde(
         rename = "CategoryTags",
         alias = "category-tags",
         alias = "category_tags",
@@ -303,6 +312,15 @@ pub struct Config {
     )]
     pub prune_nav: bool,
     #[serde(
+        rename = "NavIgnore",
+        alias = "nav-ignore",
+        alias = "nav_ignore",
+        alias = "navIgnore",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub nav_ignore: Vec<String>,
+    #[serde(
         rename = "Merge",
         alias = "merge",
         default,
@@ -354,12 +372,14 @@ impl Default for Config {
             link_dirs: Vec::new(),
             link_in_steps: false,
             ingredient_aliases: BTreeMap::new(),
+            canonical_alias_text: false,
             category_tags: BTreeMap::new(),
             required_metadata: Vec::new(),
             ignored_ingredients_file: String::new(),
             ignored_ingredients: Vec::new(),
             nav_file: String::new(),
             prune_nav: false,
+            nav_ignore: Vec::new(),
             merge: false,
             force: false,
             recipe_files: Vec::new(),

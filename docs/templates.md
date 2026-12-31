@@ -90,7 +90,7 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | Function    | Description                                                                   |
 |-------------|-------------------------------------------------------------------------------|
 | `getSource` | Formats a `source` metadata URL into a Markdown link                          |
-| `sumTimers` | Sums recipe step timers into a total duration string (uses the upper bound for timer ranges) |
+| `sumTimers` | Sums recipe step timers into a total duration string (uses the upper bound for timer ranges; hour totals render as `2 hours 30 minutes`, longer totals as decimal days) |
 | `totalTime` | Uses `total time` / `total_time` / `totaltime` metadata (via `metadata_aliases`) when present, otherwise falls back to `sumTimers` |
 | `meta`      | Resolves a canonical or aliased metadata key (`meta . "serves"`, `meta . "prep_time"`) using built-in + `[metadata_aliases]` groups |
 | `toYaml`    | Formats a structured value (list, map, or scalar) as deterministic YAML       |

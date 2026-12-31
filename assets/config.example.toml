@@ -48,7 +48,7 @@
 
 # Optional image conversion when copying assets into assets_dir (supports "webp" via cwebp).
 # Defaults to converting .jpg/.jpeg while leaving .png/.webp untouched unless overridden by image_ext_map.
-# CLI: --convert-images <FORMAT> | Env: COOK_DOCS_CONVERT_IMAGES
+# CLI: --convert-images <FORMAT> / --no-convert-images | Env: COOK_DOCS_CONVERT_IMAGES
 # convert_images = ""
 
 # Output quality (1-100) used when convert_images is enabled.
@@ -94,6 +94,10 @@
 # CLI: --prune-nav | Env: COOK_DOCS_PRUNE_NAV
 # prune_nav = false
 
+# Glob patterns ignored when scanning unbacked docs (merged with --ignore-unbacked; README.md is always ignored).
+# CLI: nav audit --ignore-unbacked <GLOBS> | Env: COOK_DOCS_NAV_IGNORE
+# nav_ignore = []
+
 # -----------------------------------------------------------------------------
 # Templates & Formatting
 # -----------------------------------------------------------------------------
@@ -131,9 +135,16 @@
 
 # Optional ingredient synonym/alias mappings for canonical recipe cross-linking
 # (used by both linkRecipe and link_in_steps; keys match recipe names or slugs).
+# Aliases without their own ingredient emoji inherit the canonical recipe's emoji;
+# `cook-docs doctor` warns (rule: unresolved_ingredient_alias) when a key matches no recipe in link_dirs.
 # [ingredient_aliases]
 # "vegetarian terasi" = ["terasi", "shrimp paste", "belacan"]
 # "cashew-crema" = ["cashew cream"]
+
+# Render the canonical recipe title as link text for aliased ingredients
+# (e.g. @shrimp paste{} -> [Vegetarian Terasi](...)) instead of the alias text.
+# Env: COOK_DOCS_CANONICAL_ALIAS_TEXT
+# canonical_alias_text = false
 
 # Optional metadata keys required by `cook-docs doctor --check-recipes`.
 # CLI: --required-metadata <KEYS> (comma-separated) | Env: COOK_DOCS_REQUIRED_METADATA

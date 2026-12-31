@@ -9,11 +9,14 @@ use serde::Deserialize;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavSubcommand {
     Audit {
         strict: bool,
         include_unbacked_docs: bool,
+        ignore_rules: Vec<String>,
+        strict_only: Vec<String>,
+        ignore_unbacked: Vec<String>,
     },
     Prune,
     Dedupe,
@@ -158,6 +161,12 @@ pub fn build_cli() -> Command {
             .global(true)
             .value_name("FORMAT")
             .help("convert matching companion images when copying to --assets-dir (supports 'webp' via cwebp)"))
+        .arg(Arg::new("no-convert-images")
+            .long("no-convert-images")
+            .global(true)
+            .action(ArgAction::SetTrue)
+            .conflicts_with("convert-images")
+            .help("disable convert_images configured in config file or environment"))
         .arg(Arg::new("image-quality")
             .long("image-quality")
             .global(true)
@@ -362,6 +371,27 @@ pub fn build_cli() -> Command {
                                 .long("include-unbacked-docs")
                                 .action(ArgAction::SetTrue)
                                 .help("Warn on Markdown files in output_dir absent from nav_file"),
+                        )
+                        .arg(
+                            Arg::new("nav-ignore-rule")
+                                .long("ignore-rule")
+                                .value_name("RULES")
+                                .action(ArgAction::Append)
+                                .help("Comma-separated nav rules to ignore (nav_broken,nav_duplicate,nav_missing,nav_unbacked)"),
+                        )
+                        .arg(
+                            Arg::new("nav-strict-only")
+                                .long("strict-only")
+                                .value_name("RULES")
+                                .action(ArgAction::Append)
+                                .help("Comma-separated nav rules whose warnings fail health (nav_duplicate,nav_missing,nav_unbacked)"),
+                        )
+                        .arg(
+                            Arg::new("nav-ignore-unbacked")
+                                .long("ignore-unbacked")
+                                .value_name("GLOBS")
+                                .action(ArgAction::Append)
+                                .help("Comma-separated glob patterns to ignore when scanning unbacked docs (merged with nav_ignore)"),
                         ),
                 )
                 .subcommand(
@@ -515,6 +545,12 @@ struct ConfigFile {
     )]
     pub ingredient_aliases: Option<std::collections::BTreeMap<String, Vec<String>>>,
     #[serde(
+        alias = "canonical-alias-text",
+        alias = "canonical_alias_text",
+        alias = "canonicalAliasText"
+    )]
+    pub canonical_alias_text: Option<bool>,
+    #[serde(
         alias = "category-tags",
         alias = "category_tags",
         alias = "categoryTags",
@@ -544,6 +580,8 @@ struct ConfigFile {
     pub nav_file: Option<String>,
     #[serde(alias = "prune-nav", alias = "prune_nav", alias = "pruneNav")]
     pub prune_nav: Option<bool>,
+    #[serde(alias = "nav-ignore", alias = "nav_ignore", alias = "navIgnore")]
+    pub nav_ignore: Option<Vec<String>>,
     #[serde(alias = "merge")]
     pub merge: Option<bool>,
 }
@@ -553,6 +591,34 @@ fn parse_csv_list(raw: &str) -> Vec<String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+fn parse_csv_arg(
+    matches: &clap::ArgMatches,
+    id: &str,
+    lowercase: bool,
+    empty_err: &str,
+) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    if let Some(vals) = matches.get_many::<String>(id) {
+        for raw_arg in vals {
+            let parts = parse_csv_list(raw_arg);
+            if parts.is_empty() {
+                return Err(empty_err.to_string());
+            }
+            for part in parts {
+                let item = if lowercase {
+                    part.trim().to_ascii_lowercase()
+                } else {
+                    part.trim().to_string()
+                };
+                if !out.contains(&item) {
+                    out.push(item);
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 pub fn load_config(args: &[&str]) -> Result<Config, String> {
@@ -721,6 +787,9 @@ pub fn reload_config_from_file(base: &Config, path: &Path) -> Result<Config, Str
     if let Some(val) = cf.ingredient_aliases {
         cfg.ingredient_aliases = val;
     }
+    if let Some(val) = cf.canonical_alias_text {
+        cfg.canonical_alias_text = val;
+    }
     if let Some(val) = cf.category_tags {
         cfg.category_tags = val;
     }
@@ -738,6 +807,9 @@ pub fn reload_config_from_file(base: &Config, path: &Path) -> Result<Config, Str
     }
     if let Some(val) = cf.prune_nav {
         cfg.prune_nav = val;
+    }
+    if let Some(val) = cf.nav_ignore {
+        cfg.nav_ignore = val;
     }
     if let Some(val) = cf.merge {
         cfg.merge = val;
@@ -822,39 +894,18 @@ where
                 }
             }
         }
-        let mut ignore_rules = Vec::new();
-        if let Some(vals) = sub_matches.get_many::<String>("ignore-rule") {
-            for raw_arg in vals {
-                let parts = parse_csv_list(raw_arg);
-                if parts.is_empty() {
-                    return Err("Empty --ignore-rule value".to_string());
-                }
-                for part in parts {
-                    let norm = part.trim().to_ascii_lowercase();
-                    if !ignore_rules.contains(&norm) {
-                        ignore_rules.push(norm);
-                    }
-                }
-            }
-        }
-        let mut strict_only = Vec::new();
-        if let Some(vals) = sub_matches.get_many::<String>("strict-only") {
-            for raw_arg in vals {
-                let parts = parse_csv_list(raw_arg);
-                if parts.is_empty() {
-                    return Err(
-                        "Empty --strict-only value: expected one or more category, rule, or nav sub-kind names"
-                            .to_string(),
-                    );
-                }
-                for part in parts {
-                    let norm = part.trim().to_ascii_lowercase();
-                    if !strict_only.contains(&norm) {
-                        strict_only.push(norm);
-                    }
-                }
-            }
-        }
+        let ignore_rules = parse_csv_arg(
+            sub_matches,
+            "ignore-rule",
+            true,
+            "Empty --ignore-rule value",
+        )?;
+        let strict_only = parse_csv_arg(
+            sub_matches,
+            "strict-only",
+            true,
+            "Empty --strict-only value: expected one or more category, rule, or nav sub-kind names",
+        )?;
         let include_unbacked_docs = sub_matches.get_flag("include-unbacked-docs");
         let check_recipes = sub_matches.get_flag("check-recipes") || !only.is_empty();
         let (config_path, mut config_result) =
@@ -883,6 +934,24 @@ where
             Some(("audit", m)) => NavSubcommand::Audit {
                 strict: m.get_flag("nav-strict"),
                 include_unbacked_docs: m.get_flag("nav-include-unbacked-docs"),
+                ignore_rules: parse_csv_arg(
+                    m,
+                    "nav-ignore-rule",
+                    true,
+                    "Empty --ignore-rule value",
+                )?,
+                strict_only: parse_csv_arg(
+                    m,
+                    "nav-strict-only",
+                    true,
+                    "Empty --strict-only value: expected one or more nav rule or sub-kind names",
+                )?,
+                ignore_unbacked: parse_csv_arg(
+                    m,
+                    "nav-ignore-unbacked",
+                    false,
+                    "Empty --ignore-unbacked value",
+                )?,
             },
             Some(("prune", _)) => NavSubcommand::Prune,
             Some(("dedupe", _)) => NavSubcommand::Dedupe,
@@ -1101,6 +1170,9 @@ where
         if let Some(val) = config_file.ingredient_aliases {
             config.ingredient_aliases = val;
         }
+        if let Some(val) = config_file.canonical_alias_text {
+            config.canonical_alias_text = val;
+        }
         if let Some(val) = config_file.category_tags {
             config.category_tags = val;
         }
@@ -1118,6 +1190,9 @@ where
         }
         if let Some(val) = config_file.prune_nav {
             config.prune_nav = val;
+        }
+        if let Some(val) = config_file.nav_ignore {
+            config.nav_ignore = val;
         }
         if let Some(val) = config_file.merge {
             config.merge = val;
@@ -1234,6 +1309,12 @@ where
             Err(e) => return (resolved_path, Err(e)),
         }
     }
+    if let Some(val) = env_get("COOK_DOCS_CANONICAL_ALIAS_TEXT") {
+        match parse_bool_env("COOK_DOCS_CANONICAL_ALIAS_TEXT", &val) {
+            Ok(b) => config.canonical_alias_text = b,
+            Err(e) => return (resolved_path, Err(e)),
+        }
+    }
     if let Some(val) = env_get("COOK_DOCS_REQUIRED_METADATA") {
         config.required_metadata = parse_csv_list(&val);
     }
@@ -1251,6 +1332,9 @@ where
             Ok(b) => config.prune_nav = b,
             Err(e) => return (resolved_path, Err(e)),
         }
+    }
+    if let Some(val) = env_get("COOK_DOCS_NAV_IGNORE") {
+        config.nav_ignore = parse_csv_list(&val);
     }
     if let Some(val) = env_get("COOK_DOCS_MERGE") {
         match parse_bool_env("COOK_DOCS_MERGE", &val) {
@@ -1323,6 +1407,9 @@ where
     }
     if let Some(val) = matches.get_one::<String>("convert-images") {
         config.convert_images = val.clone();
+    }
+    if matches.get_flag("no-convert-images") {
+        config.convert_images.clear();
     }
     if let Some(val) = matches.get_one::<String>("image-quality") {
         match val.trim().parse::<u8>() {
@@ -3005,6 +3092,9 @@ jpeg = "webp"
                 NavSubcommand::Audit {
                     strict: true,
                     include_unbacked_docs: true,
+                    ignore_rules: Vec::new(),
+                    strict_only: Vec::new(),
+                    ignore_unbacked: Vec::new(),
                 },
                 true,
                 false,
@@ -3063,5 +3153,102 @@ jpeg = "webp"
                 other => panic!("expected Nav action for {argv:?}, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn test_wave2_no_convert_images_nav_audit_flags_and_nav_ignore() {
+        let dir = std::env::temp_dir().join(format!(
+            "cook_docs_cfg_wave2_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cfg_path = dir.join(".cookdocs.toml");
+        fs::write(
+            &cfg_path,
+            "convert_images = \"webp\"\nnav_ignore = [\"notes/**\", \"*.draft.md\"]\n",
+        )
+        .unwrap();
+
+        // --no-convert-images overrides TOML config
+        let cfg_from_file = load_config_with(
+            &[
+                "cook-docs",
+                "-C",
+                &cfg_path.to_string_lossy(),
+                "--no-convert-images",
+            ],
+            &[],
+            |_| None,
+        )
+        .unwrap();
+        assert!(cfg_from_file.convert_images.is_empty());
+        assert_eq!(cfg_from_file.nav_ignore, vec!["notes/**", "*.draft.md"]);
+
+        // --no-convert-images overrides COOK_DOCS_CONVERT_IMAGES env var
+        let cfg_from_env =
+            load_config_with(&["cook-docs", "--no-convert-images"], &[], |k| match k {
+                "COOK_DOCS_CONVERT_IMAGES" => Some("webp".to_string()),
+                "COOK_DOCS_NAV_IGNORE" => Some("notes/**,drafts/**".to_string()),
+                _ => None,
+            })
+            .unwrap();
+        assert!(cfg_from_env.convert_images.is_empty());
+        assert_eq!(cfg_from_env.nav_ignore, vec!["notes/**", "drafts/**"]);
+
+        // --no-convert-images conflicts with --convert-images
+        assert!(
+            load_config_with(
+                &[
+                    "cook-docs",
+                    "--convert-images",
+                    "webp",
+                    "--no-convert-images"
+                ],
+                &[],
+                |_| None,
+            )
+            .is_err()
+        );
+
+        // nav audit parses --ignore-rule, --strict-only, --ignore-unbacked
+        match load_action_with(
+            &[
+                "cook-docs",
+                "--nav-file",
+                "zensical.toml",
+                "nav",
+                "audit",
+                "--ignore-rule",
+                "nav_missing,nav_unbacked",
+                "--strict-only",
+                "nav_duplicate",
+                "--include-unbacked-docs",
+                "--ignore-unbacked",
+                "notes/**,*.draft.md",
+            ],
+            &[],
+            |_| None,
+        )
+        .unwrap()
+        {
+            CliAction::Nav { action, .. } => assert_eq!(
+                action,
+                NavSubcommand::Audit {
+                    strict: false,
+                    include_unbacked_docs: true,
+                    ignore_rules: vec!["nav_missing".to_string(), "nav_unbacked".to_string()],
+                    strict_only: vec!["nav_duplicate".to_string()],
+                    ignore_unbacked: vec!["notes/**".to_string(), "*.draft.md".to_string()],
+                }
+            ),
+            other => panic!("expected Nav audit action, got {other:?}"),
+        }
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
