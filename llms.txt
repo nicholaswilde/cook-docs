@@ -24,10 +24,10 @@
 - [src/config.rs](src/config.rs): Configuration loader merging defaults, TOML/YAML/JSON config files (`figment`), `COOK_DOCS_*` env vars, and CLI args (`clap`).
 - [src/cook.rs](src/cook.rs): `.cook` file discovery (`.cookdocsignore` aware), output/image path resolution, category tag resolution, ingredient/cookware aggregation, AST step cross-linking, and Cooklang parsing.
 - [src/document.rs](src/document.rs): Built-in `gtmpl-ng` templates, custom template helpers (`emoji`, `titleEmoji`, `toGrams`, `linkRecipe`, `scale`, `meta`, `toYaml`, `totalTime`, etc.), Markdown formatting, asset copying/WebP conversion, and output writing.
-- [src/enrichment.rs](src/enrichment.rs): Emoji mapping table, ingredient density/weights table (with `exclude_small_units_except`), internal recipe cross-link index, and metadata alias groups (`MetadataAliases`).
+- [src/enrichment.rs](src/enrichment.rs): Emoji mapping table, ingredient density/weights table (with `exclude_small_units_except`), internal recipe cross-link index (with `[ingredient_aliases]`), and metadata alias groups (`MetadataAliases`).
 - [src/merge.rs](src/merge.rs): Non-destructive Markdown merge (marker regions and structure-aware section/frontmatter/reference preservation).
-- [src/nav.rs](src/nav.rs): Format-preserving navigation sync for Zensical (`zensical.toml`) and MkDocs (`mkdocs.yml` / `mkdocs.yaml`).
-- [src/doctor.rs](src/doctor.rs): Config, template, output, nav integrity, and recipe validation (`--check-recipes`, `--only`, `--strict`, `--strict-only`, `--ignore-warnings`, `--ignore-rule`, `--json` with structured `details`).
+- [src/nav.rs](src/nav.rs): Format-preserving navigation sync, dedupe, prune, and audit (`cook-docs nav <audit|prune|dedupe|sync>`) for Zensical (`zensical.toml`) and MkDocs (`mkdocs.yml` / `mkdocs.yaml`).
+- [src/doctor.rs](src/doctor.rs): Config, template, output, nav integrity, and recipe validation (`--check-recipes`, `--only`, `--strict`, `--strict-only`, `--ignore-warnings`, `--ignore-rule`, `--include-unbacked-docs`, `--json` with structured `details` and distinct `cooklang-rs` warning rules).
 - [src/watch.rs](src/watch.rs): Debounced filesystem watcher (`notify`) for automatic recipe, companion image, template, enrichment, and config re-rendering.
 - [src/update.rs](src/update.rs): GitHub release self-updater (`self-update` / `update`).
 - [src/types.rs](src/types.rs): Serializable data structures (`Config`, `Recipe`, `Section`, `Info`, `Step`, `Ingredient`, `IngredientAmount`, `Cookware`, `Timer`).

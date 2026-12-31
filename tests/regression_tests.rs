@@ -136,7 +136,7 @@ fn regression_testdata_golden_markdown_output() {
 ![My Test Recipe](./assets/images/my-test-recipe.png){ loading=lazy }
 
 | :fork_and_knife_with_plate: Serves | :timer_clock: Total Time |
-|:----------------------------------:|:-----------------------: |
+|:----------------------------------:|:-----------------------:|
 | 6 | 2.04 days |
 
 ## :salt: Ingredients
@@ -467,7 +467,7 @@ fn regression_template_composition_fallback_and_variants() {
     // Without servings/serves metadata, only Total Time column renders
     assert!(
         stdout
-            .contains("| :timer_clock: Total Time |\n|:-----------------------: |\n| 10 minutes |")
+            .contains("| :timer_clock: Total Time |\n|:-----------------------:|\n| 10 minutes |")
     );
     assert!(!stdout.contains("Serves"));
     // Non-URL source is not wrapped in <>
@@ -3206,9 +3206,9 @@ fn regression_wave3_timers_metadata_images_ingredients_and_cookware() {
         !timers_md.contains("0.333333"),
         "raw fraction float leaked:\n{timers_md}"
     );
-    // 5 + 20 + 0.5 + 10 + 60 + 5 = 100.5 min = 1.68 hours
+    // 10 + 20 + 0.5 + 10 + 60 + 5 = 105.5 min = 1.76 hours
     assert!(
-        timers_md.contains("1.68 hours"),
+        timers_md.contains("1.76 hours"),
         "expected summed total time in:\n{timers_md}"
     );
 
@@ -3755,5 +3755,405 @@ fn test_recipe_examples_render_and_pass_doctor() {
         "doctor syntax check failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&doc.stdout),
         String::from_utf8_lossy(&doc.stderr)
+    );
+}
+
+#[test]
+fn regression_wave3_nav_subcommand_and_doctor_rules() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+
+    let dir = TempDir::new("wave3_nav_cli");
+    let cook = dir.path().join("cook");
+    let docs = dir.path().join("docs");
+    fs::create_dir_all(cook.join("breads")).unwrap();
+    fs::create_dir_all(docs.join("breads")).unwrap();
+    fs::create_dir_all(docs.join("notes")).unwrap();
+
+    fs::write(
+        cook.join("breads/Sourdough.cook"),
+        "---\nservings: 2 loaves\n---\nMix @flour{1%}.\n",
+    )
+    .unwrap();
+    fs::write(cook.join("breads/Rye.cook"), "Bake @flour{500%g}.\n").unwrap();
+    fs::write(docs.join("breads/sourdough.md"), "# Sourdough\n").unwrap();
+    fs::write(docs.join("breads/rye.md"), "# Rye\n").unwrap();
+    fs::write(docs.join("notes/unlinked.md"), "# Unlinked\n").unwrap();
+
+    let nav_path = dir.path().join("zensical.toml");
+    let nav_src = "\
+[project]
+docs_dir = \"docs\"
+nav = [
+  { Breads = [
+    { Sourdough = \"breads/sourdough.md\" },
+    { Sourdough = \"breads/sourdough.md\" },
+    { Ghost = \"breads/ghost.md\" },
+  ] },
+]
+";
+    fs::write(&nav_path, nav_src).unwrap();
+
+    let base_args = [
+        "-c",
+        &cook.to_string_lossy(),
+        "-o",
+        &docs.to_string_lossy(),
+        "--nav-file",
+        &nav_path.to_string_lossy(),
+    ];
+
+    // 1. doctor --only syntax emits distinct cooklang-rs rules (#124)
+    let doc_syntax = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &cook.to_string_lossy(),
+            "doctor",
+            "--only",
+            "syntax",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(doc_syntax.status.success());
+    let syntax_json: serde_json::Value = serde_json::from_slice(&doc_syntax.stdout).unwrap();
+    let syntax_rules: Vec<&str> = syntax_json["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["details"]["rule"].as_str())
+        .collect();
+    assert!(
+        syntax_rules.contains(&"unsupported_metadata_value"),
+        "syntax_rules: {syntax_rules:?}"
+    );
+    assert!(
+        syntax_rules.contains(&"empty_quantity_unit"),
+        "syntax_rules: {syntax_rules:?}"
+    );
+
+    // 2. doctor --only nav with nav_missing ignored, nav_duplicate strict, --include-unbacked-docs (#121)
+    let doc_nav = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            base_args[0],
+            base_args[1],
+            base_args[2],
+            base_args[3],
+            base_args[4],
+            base_args[5],
+            "doctor",
+            "--only",
+            "nav",
+            "--ignore-rule",
+            "nav_missing",
+            "--strict-only",
+            "nav_duplicate",
+            "--include-unbacked-docs",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(!doc_nav.status.success());
+    let nav_doc_json: serde_json::Value = serde_json::from_slice(&doc_nav.stdout).unwrap();
+    assert!(nav_doc_json["checks"].as_array().unwrap().iter().any(|c| {
+        c["details"]["rule"] == "nav_unbacked" && c["details"]["rel_path"] == "notes/unlinked.md"
+    }));
+    assert!(
+        !nav_doc_json["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["details"]["rule"] == "nav_missing")
+    );
+
+    // 3. nav audit --strict --include-unbacked-docs --json (#119)
+    let audit_out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            base_args[0],
+            base_args[1],
+            base_args[2],
+            base_args[3],
+            base_args[4],
+            base_args[5],
+            "nav",
+            "audit",
+            "--strict",
+            "--include-unbacked-docs",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(!audit_out.status.success());
+    let audit_json: serde_json::Value = serde_json::from_slice(&audit_out.stdout).unwrap();
+    assert_eq!(audit_json["healthy"], false);
+    assert_eq!(audit_json["broken_entries"].as_array().unwrap().len(), 1);
+    assert_eq!(audit_json["duplicate_entries"].as_array().unwrap().len(), 1);
+    assert_eq!(audit_json["missing_entries"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        audit_json["unbacked_docs"],
+        serde_json::json!(["notes/unlinked.md"])
+    );
+
+    // 4. nav dedupe --dry-run does not modify file; real dedupe removes dup
+    let dedupe_dry = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "--dry-run",
+            base_args[4],
+            base_args[5],
+            "nav",
+            "dedupe",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(dedupe_dry.status.success());
+    assert_eq!(fs::read_to_string(&nav_path).unwrap(), nav_src);
+
+    let dedupe_out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[base_args[4], base_args[5], "nav", "dedupe", "--json"],
+        &[],
+    );
+    assert!(dedupe_out.status.success());
+    let dedupe_json: serde_json::Value = serde_json::from_slice(&dedupe_out.stdout).unwrap();
+    assert_eq!(dedupe_json["modified"], true);
+
+    // 5. nav prune --dry-run keeps ghost; real prune removes ghost
+    let prune_dry = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "--dry-run",
+            base_args[4],
+            base_args[5],
+            "nav",
+            "prune",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(prune_dry.status.success());
+    assert!(fs::read_to_string(&nav_path).unwrap().contains("ghost.md"));
+
+    let prune_out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[base_args[4], base_args[5], "nav", "prune", "--json"],
+        &[],
+    );
+    assert!(prune_out.status.success());
+    assert!(!fs::read_to_string(&nav_path).unwrap().contains("ghost.md"));
+
+    // 6. nav sync --prune adds missing Rye without rendering Markdown
+    let sync_out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            base_args[0],
+            base_args[1],
+            base_args[2],
+            base_args[3],
+            base_args[4],
+            base_args[5],
+            "nav",
+            "sync",
+            "--prune",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        sync_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&sync_out.stderr)
+    );
+    let final_nav = fs::read_to_string(&nav_path).unwrap();
+    assert!(final_nav.contains("breads/rye.md"), "{final_nav}");
+    assert_eq!(final_nav.matches("breads/sourdough.md").count(), 1);
+    assert!(!final_nav.contains("ghost.md"));
+}
+
+#[test]
+fn regression_wave4_optimize_png_doctor_flags_and_level() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+
+    let dir = TempDir::new("wave4_png_cli");
+    let cook = dir.path().join("cook");
+    fs::create_dir_all(&cook).unwrap();
+    fs::write(cook.join("Soup.cook"), "Boil @water{1%cup}.\n").unwrap();
+    let cfg_path = dir.path().join(".cookdocs.toml");
+    fs::write(
+        &cfg_path,
+        "optimize_png = true\noptimize_png_level = 3\nprune_nav = true\n",
+    )
+    .unwrap();
+
+    // 1. doctor --json emits optimize_png check when optimize_png = true
+    let doc_on = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-C",
+            &cfg_path.to_string_lossy(),
+            "-c",
+            &cook.to_string_lossy(),
+            "doctor",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(doc_on.status.success());
+    let json_on: serde_json::Value = serde_json::from_slice(&doc_on.stdout).unwrap();
+    assert!(
+        json_on["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["category"] == "optimize_png"),
+        "expected optimize_png check: {json_on}"
+    );
+
+    // 2. --no-optimize-png disables optimize_png check
+    let doc_off = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-C",
+            &cfg_path.to_string_lossy(),
+            "-c",
+            &cook.to_string_lossy(),
+            "--no-optimize-png",
+            "--no-prune-nav",
+            "--optimize-png-level",
+            "4",
+            "doctor",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(doc_off.status.success());
+    let json_off: serde_json::Value = serde_json::from_slice(&doc_off.stdout).unwrap();
+    assert!(
+        !json_off["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["category"] == "optimize_png"),
+        "optimize_png check should be omitted with --no-optimize-png: {json_off}"
+    );
+
+    // 3. Invalid --optimize-png-level fails non-zero
+    let bad = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            &cook.to_string_lossy(),
+            "--optimize-png-level",
+            "9",
+            "-d",
+        ],
+        &[],
+    );
+    assert!(!bad.status.success());
+}
+
+#[test]
+fn regression_wave5_ingredient_aliases_cross_linking() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+
+    let dir = TempDir::new("wave5_ing_aliases_cli");
+    let cook = dir.path().join("cook");
+    let docs = dir.path().join("docs");
+    fs::create_dir_all(cook.join("sauces")).unwrap();
+    fs::create_dir_all(cook.join("mains")).unwrap();
+
+    fs::write(
+        cook.join("sauces/Vegetarian Terasi.cook"),
+        "Toast @terasi{1%tsp} substitute with @miso{1%tbsp}.\n",
+    )
+    .unwrap();
+    fs::write(
+        cook.join("sauces/Cashew Crema.cook"),
+        "Blend @cashews{1%cup}.\n",
+    )
+    .unwrap();
+    fs::write(
+        cook.join("mains/Nasi Goreng.cook"),
+        "Fry @shrimp paste{1%tsp} and drizzle @cashew cream{2%tbsp}.\n",
+    )
+    .unwrap();
+
+    let cfg_path = dir.path().join(".cookdocs.toml");
+    fs::write(
+        &cfg_path,
+        "\
+link_dirs = [\"sauces\"]
+link_in_steps = true
+
+[ingredient_aliases]
+\"vegetarian terasi\" = [\"terasi\", \"shrimp paste\"]
+\"cashew-crema\" = [\"cashew cream\"]
+",
+    )
+    .unwrap();
+
+    let out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-C",
+            &cfg_path.to_string_lossy(),
+            "-c",
+            &cook.to_string_lossy(),
+            "-o",
+            &docs.to_string_lossy(),
+        ],
+        &[],
+    );
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let main_md = fs::read_to_string(docs.join("mains/nasi-goreng.md")).unwrap();
+    assert!(
+        main_md.contains("- 1 tsp [shrimp paste](../sauces/vegetarian-terasi.md)"),
+        "ingredient list linkRecipe:\n{main_md}"
+    );
+    assert!(
+        main_md.contains("- 2 tbsp [cashew cream](../sauces/cashew-crema.md)"),
+        "ingredient list slug alias:\n{main_md}"
+    );
+    assert!(
+        main_md.contains(
+            "Fry [shrimp paste](../sauces/vegetarian-terasi.md) and drizzle [cashew cream](../sauces/cashew-crema.md)."
+        ),
+        "step link_in_steps:\n{main_md}"
+    );
+
+    let self_md = fs::read_to_string(docs.join("sauces/vegetarian-terasi.md")).unwrap();
+    assert!(
+        !self_md.contains("[terasi](vegetarian-terasi.md)"),
+        "self-link via alias must be excluded:\n{self_md}"
+    );
+    assert!(
+        self_md.contains("Toast terasi substitute"),
+        "self alias stays plain text:\n{self_md}"
     );
 }

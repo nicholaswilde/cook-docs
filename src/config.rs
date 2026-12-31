@@ -9,6 +9,19 @@ use serde::Deserialize;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavSubcommand {
+    Audit {
+        strict: bool,
+        include_unbacked_docs: bool,
+    },
+    Prune,
+    Dedupe,
+    Sync {
+        prune: bool,
+    },
+}
+
 #[derive(Debug)]
 pub enum CliAction {
     Run(Config),
@@ -21,9 +34,15 @@ pub enum CliAction {
         only: Vec<crate::doctor::RecipeCheckKind>,
         ignore_warnings: bool,
         ignore_rules: Vec<String>,
-        strict_only: Vec<crate::doctor::RecipeCheckKind>,
+        strict_only: Vec<String>,
+        include_unbacked_docs: bool,
         config_path: Option<PathBuf>,
         config_result: Result<Config, String>,
+    },
+    Nav {
+        action: NavSubcommand,
+        json: bool,
+        config: Config,
     },
     SelfUpdate {
         check: bool,
@@ -149,6 +168,17 @@ pub fn build_cli() -> Command {
             .global(true)
             .action(ArgAction::SetTrue)
             .help("optimize copied .png companion images using oxipng when available"))
+        .arg(Arg::new("no-optimize-png")
+            .long("no-optimize-png")
+            .global(true)
+            .action(ArgAction::SetTrue)
+            .conflicts_with("optimize-png")
+            .help("disable optimize_png configured in config file or environment"))
+        .arg(Arg::new("optimize-png-level")
+            .long("optimize-png-level")
+            .global(true)
+            .value_name("0-6")
+            .help("oxipng optimization level preset (0-6) passed via -o <level>"))
         .arg(Arg::new("emoji-file")
             .long("emoji-file")
             .global(true)
@@ -196,6 +226,12 @@ pub fn build_cli() -> Command {
             .global(true)
             .action(ArgAction::SetTrue)
             .help("remove broken local Markdown entries from --nav-file during sync"))
+        .arg(Arg::new("no-prune-nav")
+            .long("no-prune-nav")
+            .global(true)
+            .action(ArgAction::SetTrue)
+            .conflicts_with("prune-nav")
+            .help("disable prune_nav configured in config file or environment"))
         .arg(Arg::new("merge")
             .long("merge")
             .global(true)
@@ -278,20 +314,73 @@ pub fn build_cli() -> Command {
                         .long("ignore-rule")
                         .value_name("RULES")
                         .action(ArgAction::Append)
-                        .help("Comma-separated rule or category names to ignore (e.g. deprecated_metadata_syntax)"),
+                        .help("Comma-separated category, rule, or nav sub-kind names to ignore (e.g. deprecated_metadata_syntax,nav_missing)"),
                 )
                 .arg(
                     Arg::new("strict-only")
                         .long("strict-only")
                         .value_name("CATEGORIES")
                         .action(ArgAction::Append)
-                        .help("Comma-separated categories whose warnings fail health (syntax,images,metadata,emojis,ignored,nav)"),
+                        .help("Comma-separated categories, rules, or nav sub-kinds whose warnings fail health (e.g. emojis,nav_duplicate)"),
+                )
+                .arg(
+                    Arg::new("include-unbacked-docs")
+                        .long("include-unbacked-docs")
+                        .action(ArgAction::SetTrue)
+                        .help("Warn on Markdown files in output_dir absent from nav_file"),
                 )
                 .arg(
                     Arg::new("doctor-files")
                         .value_name("FILES")
                         .num_args(0..)
                         .help("Optional recipe files or subdirectories to validate"),
+                ),
+        )
+        .subcommand(
+            Command::new("nav")
+                .about("Audit, prune, deduplicate, or sync a Zensical/MkDocs navigation file")
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .arg(
+                    Arg::new("nav-json")
+                        .long("json")
+                        .global(true)
+                        .action(ArgAction::SetTrue)
+                        .help("Emit machine-readable JSON output"),
+                )
+                .subcommand(
+                    Command::new("audit")
+                        .about("Audit nav_file for broken, duplicate, missing, or unbacked entries")
+                        .arg(
+                            Arg::new("nav-strict")
+                                .long("strict")
+                                .action(ArgAction::SetTrue)
+                                .help("Exit non-zero on duplicate, missing, or unbacked warnings"),
+                        )
+                        .arg(
+                            Arg::new("nav-include-unbacked-docs")
+                                .long("include-unbacked-docs")
+                                .action(ArgAction::SetTrue)
+                                .help("Warn on Markdown files in output_dir absent from nav_file"),
+                        ),
+                )
+                .subcommand(
+                    Command::new("prune")
+                        .about("Remove broken local Markdown entries from nav_file"),
+                )
+                .subcommand(
+                    Command::new("dedupe")
+                        .about("Remove duplicate entries from nav_file"),
+                )
+                .subcommand(
+                    Command::new("sync")
+                        .about("Sync discovered .cook recipes into nav_file without rendering Markdown")
+                        .arg(
+                            Arg::new("nav-sync-prune")
+                                .long("prune")
+                                .action(ArgAction::SetTrue)
+                                .help("Also prune broken local Markdown entries during sync"),
+                        ),
                 ),
         )
         .subcommand(
@@ -397,6 +486,12 @@ struct ConfigFile {
     pub image_quality: Option<u8>,
     #[serde(alias = "optimize-png", alias = "optimize_png", alias = "optimizePng")]
     pub optimize_png: Option<bool>,
+    #[serde(
+        alias = "optimize-png-level",
+        alias = "optimize_png_level",
+        alias = "optimizePngLevel"
+    )]
+    pub optimize_png_level: Option<u8>,
     #[serde(alias = "emoji-file", alias = "emoji_file", alias = "emojiFile")]
     pub emoji_file: Option<String>,
     #[serde(alias = "emoji")]
@@ -411,6 +506,14 @@ struct ConfigFile {
         alias = "linkInSteps"
     )]
     pub link_in_steps: Option<bool>,
+    #[serde(
+        alias = "ingredient-aliases",
+        alias = "ingredient_aliases",
+        alias = "ingredientAliases",
+        default,
+        deserialize_with = "crate::types::deserialize_opt_category_tags"
+    )]
+    pub ingredient_aliases: Option<std::collections::BTreeMap<String, Vec<String>>>,
     #[serde(
         alias = "category-tags",
         alias = "category_tags",
@@ -458,6 +561,7 @@ pub fn load_config(args: &[&str]) -> Result<Config, String> {
         CliAction::Completions(_)
         | CliAction::Man
         | CliAction::Doctor { .. }
+        | CliAction::Nav { .. }
         | CliAction::SelfUpdate { .. }
         | CliAction::Watch { .. } => Err("Subcommand cannot be used as config".to_string()),
     }
@@ -590,6 +694,15 @@ pub fn reload_config_from_file(base: &Config, path: &Path) -> Result<Config, Str
     if let Some(val) = cf.optimize_png {
         cfg.optimize_png = val;
     }
+    if let Some(val) = cf.optimize_png_level {
+        if val > 6 {
+            return Err(format!(
+                "Invalid optimize_png_level '{}': expected an integer between 0 and 6",
+                val
+            ));
+        }
+        cfg.optimize_png_level = Some(val);
+    }
     if let Some(val) = cf.emoji_file {
         cfg.emoji_file = val;
     }
@@ -604,6 +717,9 @@ pub fn reload_config_from_file(base: &Config, path: &Path) -> Result<Config, Str
     }
     if let Some(val) = cf.link_in_steps {
         cfg.link_in_steps = val;
+    }
+    if let Some(val) = cf.ingredient_aliases {
+        cfg.ingredient_aliases = val;
     }
     if let Some(val) = cf.category_tags {
         cfg.category_tags = val;
@@ -727,18 +843,19 @@ where
                 let parts = parse_csv_list(raw_arg);
                 if parts.is_empty() {
                     return Err(
-                        "Empty --strict-only value: expected one or more of syntax, images, metadata, emojis, ignored, nav"
+                        "Empty --strict-only value: expected one or more category, rule, or nav sub-kind names"
                             .to_string(),
                     );
                 }
                 for part in parts {
-                    let kind = crate::doctor::RecipeCheckKind::parse(&part)?;
-                    if !strict_only.contains(&kind) {
-                        strict_only.push(kind);
+                    let norm = part.trim().to_ascii_lowercase();
+                    if !strict_only.contains(&norm) {
+                        strict_only.push(norm);
                     }
                 }
             }
         }
+        let include_unbacked_docs = sub_matches.get_flag("include-unbacked-docs");
         let check_recipes = sub_matches.get_flag("check-recipes") || !only.is_empty();
         let (config_path, mut config_result) =
             resolve_config_with_source(&matches, config_paths, env_get);
@@ -755,8 +872,35 @@ where
             ignore_warnings,
             ignore_rules,
             strict_only,
+            include_unbacked_docs,
             config_path,
             config_result,
+        });
+    }
+    if let Some(("nav", sub_matches)) = matches.subcommand() {
+        let json = sub_matches.get_flag("nav-json");
+        let action = match sub_matches.subcommand() {
+            Some(("audit", m)) => NavSubcommand::Audit {
+                strict: m.get_flag("nav-strict"),
+                include_unbacked_docs: m.get_flag("nav-include-unbacked-docs"),
+            },
+            Some(("prune", _)) => NavSubcommand::Prune,
+            Some(("dedupe", _)) => NavSubcommand::Dedupe,
+            Some(("sync", m)) => NavSubcommand::Sync {
+                prune: m.get_flag("nav-sync-prune"),
+            },
+            _ => {
+                return Err(
+                    "Missing nav subcommand: expected one of audit, prune, dedupe, sync"
+                        .to_string(),
+                );
+            }
+        };
+        let (_, config_result) = resolve_config_with_source(&matches, config_paths, env_get);
+        return Ok(CliAction::Nav {
+            action,
+            json,
+            config: config_result?,
         });
     }
     if let Some(("self-update", sub_matches)) = matches.subcommand() {
@@ -820,6 +964,7 @@ where
         CliAction::Completions(_)
         | CliAction::Man
         | CliAction::Doctor { .. }
+        | CliAction::Nav { .. }
         | CliAction::SelfUpdate { .. }
         | CliAction::Watch { .. } => Err("Subcommand cannot be used as config".to_string()),
     }
@@ -935,6 +1080,9 @@ where
         if let Some(val) = config_file.optimize_png {
             config.optimize_png = val;
         }
+        if let Some(val) = config_file.optimize_png_level {
+            config.optimize_png_level = Some(val);
+        }
         if let Some(val) = config_file.emoji_file {
             config.emoji_file = val;
         }
@@ -949,6 +1097,9 @@ where
         }
         if let Some(val) = config_file.link_in_steps {
             config.link_in_steps = val;
+        }
+        if let Some(val) = config_file.ingredient_aliases {
+            config.ingredient_aliases = val;
         }
         if let Some(val) = config_file.category_tags {
             config.category_tags = val;
@@ -1052,6 +1203,20 @@ where
         match parse_bool_env("COOK_DOCS_OPTIMIZE_PNG", &val) {
             Ok(b) => config.optimize_png = b,
             Err(e) => return (resolved_path, Err(e)),
+        }
+    }
+    if let Some(val) = env_get("COOK_DOCS_OPTIMIZE_PNG_LEVEL") {
+        match val.trim().parse::<u8>() {
+            Ok(lvl) => config.optimize_png_level = Some(lvl),
+            Err(_) => {
+                return (
+                    resolved_path,
+                    Err(format!(
+                        "Invalid COOK_DOCS_OPTIMIZE_PNG_LEVEL '{}': expected an integer between 0 and 6",
+                        val
+                    )),
+                );
+            }
         }
     }
     if let Some(val) = env_get("COOK_DOCS_EMOJI_FILE") {
@@ -1176,6 +1341,23 @@ where
     if matches.value_source("optimize-png") == Some(clap::parser::ValueSource::CommandLine) {
         config.optimize_png = matches.get_flag("optimize-png");
     }
+    if matches.get_flag("no-optimize-png") {
+        config.optimize_png = false;
+    }
+    if let Some(val) = matches.get_one::<String>("optimize-png-level") {
+        match val.trim().parse::<u8>() {
+            Ok(lvl) => config.optimize_png_level = Some(lvl),
+            Err(_) => {
+                return (
+                    resolved_path,
+                    Err(format!(
+                        "Invalid optimize_png_level '{}': expected an integer between 0 and 6",
+                        val
+                    )),
+                );
+            }
+        }
+    }
     if let Some(val) = matches.get_one::<String>("emoji-file") {
         config.emoji_file = val.clone();
     }
@@ -1205,6 +1387,9 @@ where
     }
     if matches.value_source("prune-nav") == Some(clap::parser::ValueSource::CommandLine) {
         config.prune_nav = matches.get_flag("prune-nav");
+    }
+    if matches.get_flag("no-prune-nav") {
+        config.prune_nav = false;
     }
     if matches.value_source("merge") == Some(clap::parser::ValueSource::CommandLine) {
         config.merge = matches.get_flag("merge");
@@ -1251,6 +1436,17 @@ where
             Err(format!(
                 "Invalid image_quality '{}': expected an integer between 1 and 100",
                 config.image_quality
+            )),
+        );
+    }
+    if let Some(level) = config.optimize_png_level
+        && level > 6
+    {
+        return (
+            resolved_path,
+            Err(format!(
+                "Invalid optimize_png_level '{}': expected an integer between 0 and 6",
+                level
             )),
         );
     }
@@ -1380,6 +1576,7 @@ outputDir: build
                 CliAction::Run(_)
                 | CliAction::Man
                 | CliAction::Doctor { .. }
+                | CliAction::Nav { .. }
                 | CliAction::SelfUpdate { .. }
                 | CliAction::Watch { .. } => {
                     panic!("expected Completions action for {name}")
@@ -2159,6 +2356,64 @@ categoryTags:
         .unwrap();
         assert!(cfg_cli.optimize_png);
 
+        // #120: --no-optimize-png, --no-prune-nav, optimize_png_level precedence & validation
+        fs::write(
+            &cfg_file,
+            "optimize_png = true\noptimize_png_level = 3\nprune_nav = true\n",
+        )
+        .unwrap();
+        let cfg_neg = load_config_with(
+            &[
+                "cook-docs",
+                "--no-optimize-png",
+                "--no-prune-nav",
+                "--optimize-png-level",
+                "5",
+            ],
+            std::slice::from_ref(&cfg_file),
+            |k| match k {
+                "COOK_DOCS_OPTIMIZE_PNG_LEVEL" => Some("4".to_string()),
+                _ => None,
+            },
+        )
+        .unwrap();
+        assert!(!cfg_neg.optimize_png);
+        assert!(!cfg_neg.prune_nav);
+        assert_eq!(cfg_neg.optimize_png_level, Some(5));
+
+        let cfg_env_lvl = load_config_with(&["cook-docs"], std::slice::from_ref(&cfg_file), |k| {
+            (k == "COOK_DOCS_OPTIMIZE_PNG_LEVEL").then(|| "4".to_string())
+        })
+        .unwrap();
+        assert_eq!(cfg_env_lvl.optimize_png_level, Some(4));
+
+        assert!(
+            load_config_with(
+                &["cook-docs", "--optimize-png", "--no-optimize-png"],
+                &[],
+                |_| None
+            )
+            .is_err()
+        );
+        assert!(
+            load_config_with(&["cook-docs", "--prune-nav", "--no-prune-nav"], &[], |_| {
+                None
+            })
+            .is_err()
+        );
+        assert!(
+            load_config_with(&["cook-docs", "--optimize-png-level", "7"], &[], |_| None).is_err()
+        );
+        assert!(
+            load_config_with(&["cook-docs", "--optimize-png-level", "abc"], &[], |_| None).is_err()
+        );
+        assert!(
+            load_config_with(&["cook-docs"], &[], |k| {
+                (k == "COOK_DOCS_OPTIMIZE_PNG_LEVEL").then(|| "9".to_string())
+            })
+            .is_err()
+        );
+
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2407,6 +2662,51 @@ ignored_ingredients = ["nonstick baking spray", "cooking spray"]
         )
         .unwrap();
         assert!(from_cli.link_in_steps);
+
+        // #123: [ingredient_aliases] parsing from TOML, YAML, and JSON (array + scalar + aliases)
+        fs::write(
+            &toml_cfg,
+            "[ingredient_aliases]\n\"vegetarian terasi\" = [\"terasi\", \"shrimp paste\", \"belacan\"]\ncashew-crema = \"cashew cream\"\n",
+        )
+        .unwrap();
+        let ia_toml =
+            load_config_with(&["cook-docs"], std::slice::from_ref(&toml_cfg), |_| None).unwrap();
+        assert_eq!(
+            ia_toml.ingredient_aliases.get("vegetarian terasi"),
+            Some(&vec![
+                "terasi".to_string(),
+                "shrimp paste".to_string(),
+                "belacan".to_string()
+            ])
+        );
+        assert_eq!(
+            ia_toml.ingredient_aliases.get("cashew-crema"),
+            Some(&vec!["cashew cream".to_string()])
+        );
+
+        fs::write(
+            &yaml_cfg,
+            "ingredient-aliases:\n  sambal oelek:\n    - sambal ulek\n",
+        )
+        .unwrap();
+        let ia_yaml =
+            load_config_with(&["cook-docs"], std::slice::from_ref(&yaml_cfg), |_| None).unwrap();
+        assert_eq!(
+            ia_yaml.ingredient_aliases.get("sambal oelek"),
+            Some(&vec!["sambal ulek".to_string()])
+        );
+
+        fs::write(
+            &json_cfg,
+            r#"{"ingredientAliases":{"cashew crema":["cashew cream"]}}"#,
+        )
+        .unwrap();
+        let ia_json =
+            load_config_with(&["cook-docs"], std::slice::from_ref(&json_cfg), |_| None).unwrap();
+        assert_eq!(
+            ia_json.ingredient_aliases.get("cashew crema"),
+            Some(&vec!["cashew cream".to_string()])
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2658,15 +2958,110 @@ jpeg = "webp"
                     ignore_rules,
                     vec!["deprecated_metadata_syntax", "recipe_images"]
                 );
-                assert_eq!(
-                    strict_only,
-                    vec![
-                        crate::doctor::RecipeCheckKind::Emojis,
-                        crate::doctor::RecipeCheckKind::Nav
-                    ]
-                );
+                assert_eq!(strict_only, vec!["emojis", "nav"]);
             }
             other => panic!("expected Doctor action, got {other:?}"),
+        }
+
+        // #119: standalone nav subcommands + #121: --include-unbacked-docs
+        let doc_unbacked = load_action_with(
+            &[
+                "cook-docs",
+                "doctor",
+                "--only",
+                "nav",
+                "--include-unbacked-docs",
+                "--strict-only",
+                "nav_duplicate,nav_broken",
+            ],
+            &[],
+            |_| None,
+        )
+        .unwrap();
+        match doc_unbacked {
+            CliAction::Doctor {
+                include_unbacked_docs,
+                strict_only,
+                ..
+            } => {
+                assert!(include_unbacked_docs);
+                assert_eq!(strict_only, vec!["nav_duplicate", "nav_broken"]);
+            }
+            other => panic!("expected Doctor action, got {other:?}"),
+        }
+
+        for (argv, expected_action, expected_json, expected_dry_run) in [
+            (
+                vec![
+                    "cook-docs",
+                    "--nav-file",
+                    "zensical.toml",
+                    "nav",
+                    "audit",
+                    "--strict",
+                    "--include-unbacked-docs",
+                    "--json",
+                ],
+                NavSubcommand::Audit {
+                    strict: true,
+                    include_unbacked_docs: true,
+                },
+                true,
+                false,
+            ),
+            (
+                vec![
+                    "cook-docs",
+                    "--nav-file",
+                    "zensical.toml",
+                    "--dry-run",
+                    "nav",
+                    "prune",
+                ],
+                NavSubcommand::Prune,
+                false,
+                true,
+            ),
+            (
+                vec![
+                    "cook-docs",
+                    "--nav-file",
+                    "zensical.toml",
+                    "nav",
+                    "dedupe",
+                    "--json",
+                ],
+                NavSubcommand::Dedupe,
+                true,
+                false,
+            ),
+            (
+                vec![
+                    "cook-docs",
+                    "--nav-file",
+                    "zensical.toml",
+                    "nav",
+                    "sync",
+                    "--prune",
+                ],
+                NavSubcommand::Sync { prune: true },
+                false,
+                false,
+            ),
+        ] {
+            match load_action_with(&argv, &[], |_| None).unwrap() {
+                CliAction::Nav {
+                    action,
+                    json,
+                    config,
+                } => {
+                    assert_eq!(action, expected_action);
+                    assert_eq!(json, expected_json);
+                    assert_eq!(config.dry_run, expected_dry_run);
+                    assert_eq!(config.nav_file, "zensical.toml");
+                }
+                other => panic!("expected Nav action for {argv:?}, got {other:?}"),
+            }
         }
     }
 }

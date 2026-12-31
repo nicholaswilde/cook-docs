@@ -1021,7 +1021,16 @@ fn parse_sections_and_steps(
                                                 amt.quantity_raw, amt.unit
                                             ));
                                         }
-                                        (amt.quantity, amt.unit)
+                                        let duration = match qty.value() {
+                                            cooklang::quantity::Value::Range { start, end } => {
+                                                let (s_val, _) =
+                                                    format_cooklang_number(start, true);
+                                                let (e_val, _) = format_cooklang_number(end, true);
+                                                s_val.max(e_val)
+                                            }
+                                            _ => amt.quantity,
+                                        };
+                                        (duration, amt.unit)
                                     } else {
                                         if !name.is_empty() {
                                             directions.push_str(&name);
@@ -1489,7 +1498,7 @@ Bake at 180°C for ~{10-15%minutes}.
             s1.directions
         );
         assert_eq!(s1.timers.len(), 1);
-        assert_eq!(s1.timers[0].duration, 10.0);
+        assert_eq!(s1.timers[0].duration, 15.0);
         assert_eq!(s1.timers[0].unit, "minutes");
         assert!(
             s1.directions.contains("10-15 minutes"),
@@ -1523,7 +1532,7 @@ Bake at 180°C for ~{10-15%minutes}.
             "Cook for 5-10 minutes, rest 1/3 hour, and sear 30 seconds."
         );
         assert_eq!(s0.timers.len(), 3);
-        assert!((s0.timers[0].duration - 5.0).abs() < 1e-6);
+        assert!((s0.timers[0].duration - 10.0).abs() < 1e-6);
         assert_eq!(s0.timers[0].unit, "minutes");
         assert!((s0.timers[1].duration - (1.0 / 3.0)).abs() < 1e-6);
         assert_eq!(s0.timers[1].unit, "hour");

@@ -56,8 +56,12 @@
 # image_quality = 80
 
 # Optimize copied .png companion images using oxipng when available (skips up-to-date files unless --force is set).
-# CLI: --optimize-png | Env: COOK_DOCS_OPTIMIZE_PNG
+# CLI: --optimize-png / --no-optimize-png | Env: COOK_DOCS_OPTIMIZE_PNG
 # optimize_png = false
+
+# Optional oxipng optimization level preset (0-6) passed via -o <level>.
+# CLI: --optimize-png-level <0-6> | Env: COOK_DOCS_OPTIMIZE_PNG_LEVEL
+# optimize_png_level = 4
 
 # Do not write any Markdown files to disk; print rendered output to stdout instead.
 # CLI: -d, --dry-run | Env: COOK_DOCS_DRY_RUN
@@ -124,6 +128,12 @@
 # using RecipeLinkIndex (default false for backwards compatibility).
 # CLI: --link-in-steps | Env: COOK_DOCS_LINK_IN_STEPS
 # link_in_steps = false
+
+# Optional ingredient synonym/alias mappings for canonical recipe cross-linking
+# (used by both linkRecipe and link_in_steps; keys match recipe names or slugs).
+# [ingredient_aliases]
+# "vegetarian terasi" = ["terasi", "shrimp paste", "belacan"]
+# "cashew-crema" = ["cashew cream"]
 
 # Optional metadata keys required by `cook-docs doctor --check-recipes`.
 # CLI: --required-metadata <KEYS> (comma-separated) | Env: COOK_DOCS_REQUIRED_METADATA

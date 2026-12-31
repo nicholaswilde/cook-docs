@@ -35,6 +35,7 @@ _cook-docs() {
 '*--image-ext-map=[comma-separated source=target image extension mappings for Info.ImageSlug (e.g. jpg=webp,jpeg=webp)]:PAIRS:_default' \
 '--convert-images=[convert matching companion images when copying to --assets-dir (supports '\''webp'\'' via cwebp)]:FORMAT:_default' \
 '--image-quality=[output image quality (1-100) for --convert-images (default 80)]:1-100:_default' \
+'--optimize-png-level=[oxipng optimization level preset (0-6) passed via -o <level>]:0-6:_default' \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
@@ -51,10 +52,12 @@ _cook-docs() {
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
+'(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
 '(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
 '(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
 '--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
+'(--prune-nav)--no-prune-nav[disable prune_nav configured in config file or environment]' \
 '--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
 '(--merge)--no-merge[disable merge mode configured in config file or environment]' \
 '--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
@@ -94,6 +97,7 @@ _arguments "${_arguments_options[@]}" : \
 '*--image-ext-map=[comma-separated source=target image extension mappings for Info.ImageSlug (e.g. jpg=webp,jpeg=webp)]:PAIRS:_default' \
 '--convert-images=[convert matching companion images when copying to --assets-dir (supports '\''webp'\'' via cwebp)]:FORMAT:_default' \
 '--image-quality=[output image quality (1-100) for --convert-images (default 80)]:1-100:_default' \
+'--optimize-png-level=[oxipng optimization level preset (0-6) passed via -o <level>]:0-6:_default' \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
@@ -107,10 +111,12 @@ _arguments "${_arguments_options[@]}" : \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
+'(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
 '(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
 '(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
 '--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
+'(--prune-nav)--no-prune-nav[disable prune_nav configured in config file or environment]' \
 '--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
 '(--merge)--no-merge[disable merge mode configured in config file or environment]' \
 '--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
@@ -140,6 +146,7 @@ _arguments "${_arguments_options[@]}" : \
 '*--image-ext-map=[comma-separated source=target image extension mappings for Info.ImageSlug (e.g. jpg=webp,jpeg=webp)]:PAIRS:_default' \
 '--convert-images=[convert matching companion images when copying to --assets-dir (supports '\''webp'\'' via cwebp)]:FORMAT:_default' \
 '--image-quality=[output image quality (1-100) for --convert-images (default 80)]:1-100:_default' \
+'--optimize-png-level=[oxipng optimization level preset (0-6) passed via -o <level>]:0-6:_default' \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
@@ -153,10 +160,12 @@ _arguments "${_arguments_options[@]}" : \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
+'(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
 '(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
 '(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
 '--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
+'(--prune-nav)--no-prune-nav[disable prune_nav configured in config file or environment]' \
 '--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
 '(--merge)--no-merge[disable merge mode configured in config file or environment]' \
 '--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
@@ -187,6 +196,7 @@ _arguments "${_arguments_options[@]}" : \
 '*--image-ext-map=[comma-separated source=target image extension mappings for Info.ImageSlug (e.g. jpg=webp,jpeg=webp)]:PAIRS:_default' \
 '--convert-images=[convert matching companion images when copying to --assets-dir (supports '\''webp'\'' via cwebp)]:FORMAT:_default' \
 '--image-quality=[output image quality (1-100) for --convert-images (default 80)]:1-100:_default' \
+'--optimize-png-level=[oxipng optimization level preset (0-6) passed via -o <level>]:0-6:_default' \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
@@ -200,10 +210,12 @@ _arguments "${_arguments_options[@]}" : \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
+'(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
 '(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
 '(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
 '--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
+'(--prune-nav)--no-prune-nav[disable prune_nav configured in config file or environment]' \
 '--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
 '(--merge)--no-merge[disable merge mode configured in config file or environment]' \
 '--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
@@ -214,8 +226,8 @@ _arguments "${_arguments_options[@]}" : \
 (doctor)
 _arguments "${_arguments_options[@]}" : \
 '*--only=[Comma-separated recipe check categories to run (syntax,images,metadata,emojis,ignored,nav)]:CATEGORIES:_default' \
-'*--ignore-rule=[Comma-separated rule or category names to ignore (e.g. deprecated_metadata_syntax)]:RULES:_default' \
-'*--strict-only=[Comma-separated categories whose warnings fail health (syntax,images,metadata,emojis,ignored,nav)]:CATEGORIES:_default' \
+'*--ignore-rule=[Comma-separated category, rule, or nav sub-kind names to ignore (e.g. deprecated_metadata_syntax,nav_missing)]:RULES:_default' \
+'*--strict-only=[Comma-separated categories, rules, or nav sub-kinds whose warnings fail health (e.g. emojis,nav_duplicate)]:CATEGORIES:_default' \
 '-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
@@ -236,6 +248,7 @@ _arguments "${_arguments_options[@]}" : \
 '*--image-ext-map=[comma-separated source=target image extension mappings for Info.ImageSlug (e.g. jpg=webp,jpeg=webp)]:PAIRS:_default' \
 '--convert-images=[convert matching companion images when copying to --assets-dir (supports '\''webp'\'' via cwebp)]:FORMAT:_default' \
 '--image-quality=[output image quality (1-100) for --convert-images (default 80)]:1-100:_default' \
+'--optimize-png-level=[oxipng optimization level preset (0-6) passed via -o <level>]:0-6:_default' \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
@@ -246,6 +259,7 @@ _arguments "${_arguments_options[@]}" : \
 '--check-recipes[Validate recipe syntax, companion images, required metadata, emoji mappings, and ignored ingredients]' \
 '--strict[Treat warnings as unhealthy and exit non-zero]' \
 '--ignore-warnings[Suppress warning checks from output and health evaluation]' \
+'--include-unbacked-docs[Warn on Markdown files in output_dir absent from nav_file]' \
 '-d[don'\''t actually render any markdown files just print to stdout passed]' \
 '--dry-run[don'\''t actually render any markdown files just print to stdout passed]' \
 '(-d --dry-run)--no-dry-run[override dry_run = true from config/env and write markdown files]' \
@@ -253,10 +267,12 @@ _arguments "${_arguments_options[@]}" : \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
+'(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
 '(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
 '(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
 '--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
+'(--prune-nav)--no-prune-nav[disable prune_nav configured in config file or environment]' \
 '--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
 '(--merge)--no-merge[disable merge mode configured in config file or environment]' \
 '--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
@@ -264,6 +280,307 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help]' \
 '*::doctor-files -- Optional recipe files or subdirectories to validate:_default' \
 && ret=0
+;;
+(nav)
+_arguments "${_arguments_options[@]}" : \
+'-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
+'-i+[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
+'--ignore-file=[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
+'-c+[directory to search recursively within for recipes (default ".")]: :_default' \
+'--recipe-search-root=[directory to search recursively within for recipes (default ".")]: :_default' \
+'-l+[level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")]: :_default' \
+'--log-level=[level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")]: :_default' \
+'-t+[gotemplate file paths relative to each recipe directory from which documentation will be generated (default "recipe.md.gotmpl")]: :_default' \
+'--template-files=[gotemplate file paths relative to each recipe directory from which documentation will be generated (default "recipe.md.gotmpl")]: :_default' \
+'-w+[word wrap line length for recipe steps section (default 120)]: :_default' \
+'--word-wrap=[word wrap line length for recipe steps section (default 120)]: :_default' \
+'-o+[custom output directory to write generated markdown documentation]: :_default' \
+'--output-dir=[custom output directory to write generated markdown documentation]: :_default' \
+'--assets-dir=[optional directory to copy companion recipe images into (slug-named)]: :_default' \
+'--image-ext=[optional image extension override for Info.ImageSlug (e.g. webp)]: :_default' \
+'*--image-ext-map=[comma-separated source=target image extension mappings for Info.ImageSlug (e.g. jpg=webp,jpeg=webp)]:PAIRS:_default' \
+'--convert-images=[convert matching companion images when copying to --assets-dir (supports '\''webp'\'' via cwebp)]:FORMAT:_default' \
+'--image-quality=[output image quality (1-100) for --convert-images (default 80)]:1-100:_default' \
+'--optimize-png-level=[oxipng optimization level preset (0-6) passed via -o <level>]:0-6:_default' \
+'--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
+'--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
+'--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
+'--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
+'--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
+'--json[Emit machine-readable JSON output]' \
+'-d[don'\''t actually render any markdown files just print to stdout passed]' \
+'--dry-run[don'\''t actually render any markdown files just print to stdout passed]' \
+'(-d --dry-run)--no-dry-run[override dry_run = true from config/env and write markdown files]' \
+'-j[parse the recipe and display it in json format]' \
+'--jsonify[parse the recipe and display it in json format]' \
+'--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'--optimize-png[optimize copied .png companion images using oxipng when available]' \
+'(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
+'--link-in-steps[cross-link matching @ingredient references inside step directions]' \
+'(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
+'(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
+'--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
+'(--prune-nav)--no-prune-nav[disable prune_nav configured in config file or environment]' \
+'--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
+'(--merge)--no-merge[disable merge mode configured in config file or environment]' \
+'--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
+'-h[Print help]' \
+'--help[Print help]' \
+":: :_cook-docs__subcmd__nav_commands" \
+"*::: :->nav" \
+&& ret=0
+
+    case $state in
+    (nav)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:cook-docs-nav-command-$line[1]:"
+        case $line[1] in
+            (audit)
+_arguments "${_arguments_options[@]}" : \
+'-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
+'-i+[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
+'--ignore-file=[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
+'-c+[directory to search recursively within for recipes (default ".")]: :_default' \
+'--recipe-search-root=[directory to search recursively within for recipes (default ".")]: :_default' \
+'-l+[level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")]: :_default' \
+'--log-level=[level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")]: :_default' \
+'-t+[gotemplate file paths relative to each recipe directory from which documentation will be generated (default "recipe.md.gotmpl")]: :_default' \
+'--template-files=[gotemplate file paths relative to each recipe directory from which documentation will be generated (default "recipe.md.gotmpl")]: :_default' \
+'-w+[word wrap line length for recipe steps section (default 120)]: :_default' \
+'--word-wrap=[word wrap line length for recipe steps section (default 120)]: :_default' \
+'-o+[custom output directory to write generated markdown documentation]: :_default' \
+'--output-dir=[custom output directory to write generated markdown documentation]: :_default' \
+'--assets-dir=[optional directory to copy companion recipe images into (slug-named)]: :_default' \
+'--image-ext=[optional image extension override for Info.ImageSlug (e.g. webp)]: :_default' \
+'*--image-ext-map=[comma-separated source=target image extension mappings for Info.ImageSlug (e.g. jpg=webp,jpeg=webp)]:PAIRS:_default' \
+'--convert-images=[convert matching companion images when copying to --assets-dir (supports '\''webp'\'' via cwebp)]:FORMAT:_default' \
+'--image-quality=[output image quality (1-100) for --convert-images (default 80)]:1-100:_default' \
+'--optimize-png-level=[oxipng optimization level preset (0-6) passed via -o <level>]:0-6:_default' \
+'--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
+'--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
+'--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
+'--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
+'--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
+'--strict[Exit non-zero on duplicate, missing, or unbacked warnings]' \
+'--include-unbacked-docs[Warn on Markdown files in output_dir absent from nav_file]' \
+'--json[Emit machine-readable JSON output]' \
+'-d[don'\''t actually render any markdown files just print to stdout passed]' \
+'--dry-run[don'\''t actually render any markdown files just print to stdout passed]' \
+'(-d --dry-run)--no-dry-run[override dry_run = true from config/env and write markdown files]' \
+'-j[parse the recipe and display it in json format]' \
+'--jsonify[parse the recipe and display it in json format]' \
+'--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'--optimize-png[optimize copied .png companion images using oxipng when available]' \
+'(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
+'--link-in-steps[cross-link matching @ingredient references inside step directions]' \
+'(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
+'(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
+'--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
+'(--prune-nav)--no-prune-nav[disable prune_nav configured in config file or environment]' \
+'--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
+'(--merge)--no-merge[disable merge mode configured in config file or environment]' \
+'--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(prune)
+_arguments "${_arguments_options[@]}" : \
+'-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
+'-i+[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
+'--ignore-file=[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
+'-c+[directory to search recursively within for recipes (default ".")]: :_default' \
+'--recipe-search-root=[directory to search recursively within for recipes (default ".")]: :_default' \
+'-l+[level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")]: :_default' \
+'--log-level=[level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")]: :_default' \
+'-t+[gotemplate file paths relative to each recipe directory from which documentation will be generated (default "recipe.md.gotmpl")]: :_default' \
+'--template-files=[gotemplate file paths relative to each recipe directory from which documentation will be generated (default "recipe.md.gotmpl")]: :_default' \
+'-w+[word wrap line length for recipe steps section (default 120)]: :_default' \
+'--word-wrap=[word wrap line length for recipe steps section (default 120)]: :_default' \
+'-o+[custom output directory to write generated markdown documentation]: :_default' \
+'--output-dir=[custom output directory to write generated markdown documentation]: :_default' \
+'--assets-dir=[optional directory to copy companion recipe images into (slug-named)]: :_default' \
+'--image-ext=[optional image extension override for Info.ImageSlug (e.g. webp)]: :_default' \
+'*--image-ext-map=[comma-separated source=target image extension mappings for Info.ImageSlug (e.g. jpg=webp,jpeg=webp)]:PAIRS:_default' \
+'--convert-images=[convert matching companion images when copying to --assets-dir (supports '\''webp'\'' via cwebp)]:FORMAT:_default' \
+'--image-quality=[output image quality (1-100) for --convert-images (default 80)]:1-100:_default' \
+'--optimize-png-level=[oxipng optimization level preset (0-6) passed via -o <level>]:0-6:_default' \
+'--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
+'--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
+'--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
+'--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
+'--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
+'--json[Emit machine-readable JSON output]' \
+'-d[don'\''t actually render any markdown files just print to stdout passed]' \
+'--dry-run[don'\''t actually render any markdown files just print to stdout passed]' \
+'(-d --dry-run)--no-dry-run[override dry_run = true from config/env and write markdown files]' \
+'-j[parse the recipe and display it in json format]' \
+'--jsonify[parse the recipe and display it in json format]' \
+'--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'--optimize-png[optimize copied .png companion images using oxipng when available]' \
+'(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
+'--link-in-steps[cross-link matching @ingredient references inside step directions]' \
+'(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
+'(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
+'--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
+'(--prune-nav)--no-prune-nav[disable prune_nav configured in config file or environment]' \
+'--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
+'(--merge)--no-merge[disable merge mode configured in config file or environment]' \
+'--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(dedupe)
+_arguments "${_arguments_options[@]}" : \
+'-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
+'-i+[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
+'--ignore-file=[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
+'-c+[directory to search recursively within for recipes (default ".")]: :_default' \
+'--recipe-search-root=[directory to search recursively within for recipes (default ".")]: :_default' \
+'-l+[level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")]: :_default' \
+'--log-level=[level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")]: :_default' \
+'-t+[gotemplate file paths relative to each recipe directory from which documentation will be generated (default "recipe.md.gotmpl")]: :_default' \
+'--template-files=[gotemplate file paths relative to each recipe directory from which documentation will be generated (default "recipe.md.gotmpl")]: :_default' \
+'-w+[word wrap line length for recipe steps section (default 120)]: :_default' \
+'--word-wrap=[word wrap line length for recipe steps section (default 120)]: :_default' \
+'-o+[custom output directory to write generated markdown documentation]: :_default' \
+'--output-dir=[custom output directory to write generated markdown documentation]: :_default' \
+'--assets-dir=[optional directory to copy companion recipe images into (slug-named)]: :_default' \
+'--image-ext=[optional image extension override for Info.ImageSlug (e.g. webp)]: :_default' \
+'*--image-ext-map=[comma-separated source=target image extension mappings for Info.ImageSlug (e.g. jpg=webp,jpeg=webp)]:PAIRS:_default' \
+'--convert-images=[convert matching companion images when copying to --assets-dir (supports '\''webp'\'' via cwebp)]:FORMAT:_default' \
+'--image-quality=[output image quality (1-100) for --convert-images (default 80)]:1-100:_default' \
+'--optimize-png-level=[oxipng optimization level preset (0-6) passed via -o <level>]:0-6:_default' \
+'--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
+'--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
+'--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
+'--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
+'--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
+'--json[Emit machine-readable JSON output]' \
+'-d[don'\''t actually render any markdown files just print to stdout passed]' \
+'--dry-run[don'\''t actually render any markdown files just print to stdout passed]' \
+'(-d --dry-run)--no-dry-run[override dry_run = true from config/env and write markdown files]' \
+'-j[parse the recipe and display it in json format]' \
+'--jsonify[parse the recipe and display it in json format]' \
+'--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'--optimize-png[optimize copied .png companion images using oxipng when available]' \
+'(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
+'--link-in-steps[cross-link matching @ingredient references inside step directions]' \
+'(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
+'(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
+'--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
+'(--prune-nav)--no-prune-nav[disable prune_nav configured in config file or environment]' \
+'--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
+'(--merge)--no-merge[disable merge mode configured in config file or environment]' \
+'--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(sync)
+_arguments "${_arguments_options[@]}" : \
+'-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
+'--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
+'-i+[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
+'--ignore-file=[filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")]: :_default' \
+'-c+[directory to search recursively within for recipes (default ".")]: :_default' \
+'--recipe-search-root=[directory to search recursively within for recipes (default ".")]: :_default' \
+'-l+[level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")]: :_default' \
+'--log-level=[level of logs that should printed, one of (panic, fatal, error, warning, info, debug, trace) (default "info")]: :_default' \
+'-t+[gotemplate file paths relative to each recipe directory from which documentation will be generated (default "recipe.md.gotmpl")]: :_default' \
+'--template-files=[gotemplate file paths relative to each recipe directory from which documentation will be generated (default "recipe.md.gotmpl")]: :_default' \
+'-w+[word wrap line length for recipe steps section (default 120)]: :_default' \
+'--word-wrap=[word wrap line length for recipe steps section (default 120)]: :_default' \
+'-o+[custom output directory to write generated markdown documentation]: :_default' \
+'--output-dir=[custom output directory to write generated markdown documentation]: :_default' \
+'--assets-dir=[optional directory to copy companion recipe images into (slug-named)]: :_default' \
+'--image-ext=[optional image extension override for Info.ImageSlug (e.g. webp)]: :_default' \
+'*--image-ext-map=[comma-separated source=target image extension mappings for Info.ImageSlug (e.g. jpg=webp,jpeg=webp)]:PAIRS:_default' \
+'--convert-images=[convert matching companion images when copying to --assets-dir (supports '\''webp'\'' via cwebp)]:FORMAT:_default' \
+'--image-quality=[output image quality (1-100) for --convert-images (default 80)]:1-100:_default' \
+'--optimize-png-level=[oxipng optimization level preset (0-6) passed via -o <level>]:0-6:_default' \
+'--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
+'--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
+'--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
+'--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
+'--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
+'--prune[Also prune broken local Markdown entries during sync]' \
+'--json[Emit machine-readable JSON output]' \
+'-d[don'\''t actually render any markdown files just print to stdout passed]' \
+'--dry-run[don'\''t actually render any markdown files just print to stdout passed]' \
+'(-d --dry-run)--no-dry-run[override dry_run = true from config/env and write markdown files]' \
+'-j[parse the recipe and display it in json format]' \
+'--jsonify[parse the recipe and display it in json format]' \
+'--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'--optimize-png[optimize copied .png companion images using oxipng when available]' \
+'(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
+'--link-in-steps[cross-link matching @ingredient references inside step directions]' \
+'(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
+'(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
+'--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
+'(--prune-nav)--no-prune-nav[disable prune_nav configured in config file or environment]' \
+'--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
+'(--merge)--no-merge[disable merge mode configured in config file or environment]' \
+'--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_cook-docs__subcmd__nav__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:cook-docs-nav-help-command-$line[1]:"
+        case $line[1] in
+            (audit)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(prune)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(dedupe)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(sync)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
 ;;
 (self-update)
 _arguments "${_arguments_options[@]}" : \
@@ -288,6 +605,7 @@ _arguments "${_arguments_options[@]}" : \
 '*--image-ext-map=[comma-separated source=target image extension mappings for Info.ImageSlug (e.g. jpg=webp,jpeg=webp)]:PAIRS:_default' \
 '--convert-images=[convert matching companion images when copying to --assets-dir (supports '\''webp'\'' via cwebp)]:FORMAT:_default' \
 '--image-quality=[output image quality (1-100) for --convert-images (default 80)]:1-100:_default' \
+'--optimize-png-level=[oxipng optimization level preset (0-6) passed via -o <level>]:0-6:_default' \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
@@ -304,10 +622,12 @@ _arguments "${_arguments_options[@]}" : \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
+'(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
 '(--link-in-steps)--no-link-in-steps[disable link_in_steps configured in config file or environment]' \
 '(--nav-file)--no-nav-sync[disable nav_file syncing configured in config file or environment]' \
 '--prune-nav[remove broken local Markdown entries from --nav-file during sync]' \
+'(--prune-nav)--no-prune-nav[disable prune_nav configured in config file or environment]' \
 '--merge[merge generated content into existing Markdown files without clobbering manual edits]' \
 '(--merge)--no-merge[disable merge mode configured in config file or environment]' \
 '--force[force full overwrite of existing Markdown files even when --merge / merge is enabled]' \
@@ -343,6 +663,38 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(nav)
+_arguments "${_arguments_options[@]}" : \
+":: :_cook-docs__subcmd__help__subcmd__nav_commands" \
+"*::: :->nav" \
+&& ret=0
+
+    case $state in
+    (nav)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:cook-docs-help-nav-command-$line[1]:"
+        case $line[1] in
+            (audit)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(prune)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(dedupe)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(sync)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
 (self-update)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -367,6 +719,7 @@ _cook-docs_commands() {
 'completions:Generate shell autocompletions script' \
 'man:Generate UNIX roff man page' \
 'doctor:Validate configuration, inputs, templates, and output permissions' \
+'nav:Audit, prune, deduplicate, or sync a Zensical/MkDocs navigation file' \
 'self-update:Check for and install the latest cook-docs release from GitHub' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
@@ -389,6 +742,7 @@ _cook-docs__subcmd__help_commands() {
 'completions:Generate shell autocompletions script' \
 'man:Generate UNIX roff man page' \
 'doctor:Validate configuration, inputs, templates, and output permissions' \
+'nav:Audit, prune, deduplicate, or sync a Zensical/MkDocs navigation file' \
 'self-update:Check for and install the latest cook-docs release from GitHub' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
@@ -414,6 +768,36 @@ _cook-docs__subcmd__help__subcmd__man_commands() {
     local commands; commands=()
     _describe -t commands 'cook-docs help man commands' commands "$@"
 }
+(( $+functions[_cook-docs__subcmd__help__subcmd__nav_commands] )) ||
+_cook-docs__subcmd__help__subcmd__nav_commands() {
+    local commands; commands=(
+'audit:Audit nav_file for broken, duplicate, missing, or unbacked entries' \
+'prune:Remove broken local Markdown entries from nav_file' \
+'dedupe:Remove duplicate entries from nav_file' \
+'sync:Sync discovered .cook recipes into nav_file without rendering Markdown' \
+    )
+    _describe -t commands 'cook-docs help nav commands' commands "$@"
+}
+(( $+functions[_cook-docs__subcmd__help__subcmd__nav__subcmd__audit_commands] )) ||
+_cook-docs__subcmd__help__subcmd__nav__subcmd__audit_commands() {
+    local commands; commands=()
+    _describe -t commands 'cook-docs help nav audit commands' commands "$@"
+}
+(( $+functions[_cook-docs__subcmd__help__subcmd__nav__subcmd__dedupe_commands] )) ||
+_cook-docs__subcmd__help__subcmd__nav__subcmd__dedupe_commands() {
+    local commands; commands=()
+    _describe -t commands 'cook-docs help nav dedupe commands' commands "$@"
+}
+(( $+functions[_cook-docs__subcmd__help__subcmd__nav__subcmd__prune_commands] )) ||
+_cook-docs__subcmd__help__subcmd__nav__subcmd__prune_commands() {
+    local commands; commands=()
+    _describe -t commands 'cook-docs help nav prune commands' commands "$@"
+}
+(( $+functions[_cook-docs__subcmd__help__subcmd__nav__subcmd__sync_commands] )) ||
+_cook-docs__subcmd__help__subcmd__nav__subcmd__sync_commands() {
+    local commands; commands=()
+    _describe -t commands 'cook-docs help nav sync commands' commands "$@"
+}
 (( $+functions[_cook-docs__subcmd__help__subcmd__self-update_commands] )) ||
 _cook-docs__subcmd__help__subcmd__self-update_commands() {
     local commands; commands=()
@@ -428,6 +812,73 @@ _cook-docs__subcmd__help__subcmd__watch_commands() {
 _cook-docs__subcmd__man_commands() {
     local commands; commands=()
     _describe -t commands 'cook-docs man commands' commands "$@"
+}
+(( $+functions[_cook-docs__subcmd__nav_commands] )) ||
+_cook-docs__subcmd__nav_commands() {
+    local commands; commands=(
+'audit:Audit nav_file for broken, duplicate, missing, or unbacked entries' \
+'prune:Remove broken local Markdown entries from nav_file' \
+'dedupe:Remove duplicate entries from nav_file' \
+'sync:Sync discovered .cook recipes into nav_file without rendering Markdown' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'cook-docs nav commands' commands "$@"
+}
+(( $+functions[_cook-docs__subcmd__nav__subcmd__audit_commands] )) ||
+_cook-docs__subcmd__nav__subcmd__audit_commands() {
+    local commands; commands=()
+    _describe -t commands 'cook-docs nav audit commands' commands "$@"
+}
+(( $+functions[_cook-docs__subcmd__nav__subcmd__dedupe_commands] )) ||
+_cook-docs__subcmd__nav__subcmd__dedupe_commands() {
+    local commands; commands=()
+    _describe -t commands 'cook-docs nav dedupe commands' commands "$@"
+}
+(( $+functions[_cook-docs__subcmd__nav__subcmd__help_commands] )) ||
+_cook-docs__subcmd__nav__subcmd__help_commands() {
+    local commands; commands=(
+'audit:Audit nav_file for broken, duplicate, missing, or unbacked entries' \
+'prune:Remove broken local Markdown entries from nav_file' \
+'dedupe:Remove duplicate entries from nav_file' \
+'sync:Sync discovered .cook recipes into nav_file without rendering Markdown' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'cook-docs nav help commands' commands "$@"
+}
+(( $+functions[_cook-docs__subcmd__nav__subcmd__help__subcmd__audit_commands] )) ||
+_cook-docs__subcmd__nav__subcmd__help__subcmd__audit_commands() {
+    local commands; commands=()
+    _describe -t commands 'cook-docs nav help audit commands' commands "$@"
+}
+(( $+functions[_cook-docs__subcmd__nav__subcmd__help__subcmd__dedupe_commands] )) ||
+_cook-docs__subcmd__nav__subcmd__help__subcmd__dedupe_commands() {
+    local commands; commands=()
+    _describe -t commands 'cook-docs nav help dedupe commands' commands "$@"
+}
+(( $+functions[_cook-docs__subcmd__nav__subcmd__help__subcmd__help_commands] )) ||
+_cook-docs__subcmd__nav__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'cook-docs nav help help commands' commands "$@"
+}
+(( $+functions[_cook-docs__subcmd__nav__subcmd__help__subcmd__prune_commands] )) ||
+_cook-docs__subcmd__nav__subcmd__help__subcmd__prune_commands() {
+    local commands; commands=()
+    _describe -t commands 'cook-docs nav help prune commands' commands "$@"
+}
+(( $+functions[_cook-docs__subcmd__nav__subcmd__help__subcmd__sync_commands] )) ||
+_cook-docs__subcmd__nav__subcmd__help__subcmd__sync_commands() {
+    local commands; commands=()
+    _describe -t commands 'cook-docs nav help sync commands' commands "$@"
+}
+(( $+functions[_cook-docs__subcmd__nav__subcmd__prune_commands] )) ||
+_cook-docs__subcmd__nav__subcmd__prune_commands() {
+    local commands; commands=()
+    _describe -t commands 'cook-docs nav prune commands' commands "$@"
+}
+(( $+functions[_cook-docs__subcmd__nav__subcmd__sync_commands] )) ||
+_cook-docs__subcmd__nav__subcmd__sync_commands() {
+    local commands; commands=()
+    _describe -t commands 'cook-docs nav sync commands' commands "$@"
 }
 (( $+functions[_cook-docs__subcmd__self-update_commands] )) ||
 _cook-docs__subcmd__self-update_commands() {

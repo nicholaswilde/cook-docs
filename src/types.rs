@@ -187,6 +187,15 @@ pub struct Config {
     )]
     pub optimize_png: bool,
     #[serde(
+        rename = "OptimizePngLevel",
+        alias = "optimize-png-level",
+        alias = "optimize_png_level",
+        alias = "optimizePngLevel",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub optimize_png_level: Option<u8>,
+    #[serde(
         rename = "EmojiFile",
         alias = "emoji-file",
         alias = "emoji_file",
@@ -229,6 +238,16 @@ pub struct Config {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub link_in_steps: bool,
+    #[serde(
+        rename = "IngredientAliases",
+        alias = "ingredient-aliases",
+        alias = "ingredient_aliases",
+        alias = "ingredientAliases",
+        default,
+        deserialize_with = "deserialize_category_tags",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub ingredient_aliases: BTreeMap<String, Vec<String>>,
     #[serde(
         rename = "CategoryTags",
         alias = "category-tags",
@@ -328,11 +347,13 @@ impl Default for Config {
             convert_images: String::new(),
             image_quality: DEFAULT_IMAGE_QUALITY,
             optimize_png: false,
+            optimize_png_level: None,
             emoji_file: String::new(),
             emoji: None,
             weights_file: String::new(),
             link_dirs: Vec::new(),
             link_in_steps: false,
+            ingredient_aliases: BTreeMap::new(),
             category_tags: BTreeMap::new(),
             required_metadata: Vec::new(),
             ignored_ingredients_file: String::new(),

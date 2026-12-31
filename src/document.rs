@@ -57,7 +57,7 @@ const DEFAULT_DOCUMENTATION_TEMPLATE: &str = r#"{{ template "cook.headerSection"
 "#;
 
 fn get_header_template() -> String {
-    r#"{{ define "cook.headerSection" }}# {{ with titleEmoji . }}{{ . }} {{ end }}{{ if .Metadata.title }}{{ .Metadata.title }}{{ else }}{{ .Info.RecipeName }}{{ end }}{{ end }}"#.to_string()
+    r#"{{ define "cook.headerSection" }}# {{ with titleEmoji . }}{{ . }} {{ end }}{{ with meta . "title" }}{{ . }}{{ else }}{{ .Info.RecipeName }}{{ end }}{{ end }}"#.to_string()
 }
 
 fn get_image_template() -> String {
@@ -70,9 +70,9 @@ fn get_lazy_image_template() -> String {
 
 fn get_table_template() -> String {
     r#"{{ define "cook.tableSection" }}{{ with meta . "serves" }}| :fork_and_knife_with_plate: Serves | :timer_clock: Total Time |
-|:----------------------------------:|:-----------------------: |
+|:----------------------------------:|:-----------------------:|
 | {{ . }} | {{ totalTime $.Metadata $.Steps }} |{{ else }}| :timer_clock: Total Time |
-|:-----------------------: |
+|:-----------------------:|
 | {{ totalTime .Metadata .Steps }} |{{ end }}{{ end }}"#.to_string()
 }
 
@@ -141,25 +141,41 @@ fn get_cookware_template() -> String {
     s
 }
 
-fn get_steps_template() -> String {
+fn build_steps_template(name: &str, step_suffix: &str) -> String {
     let mut s = String::new();
-    s.push_str(r#"{{ define "cook.stepsHeader" }}## :pencil: Instructions{{ end }}"#);
-    s.push_str(r#"{{ define "cook.steps" }}{{ if .Sections }}{{ range $sec := .Sections }}"#);
+    s.push_str(&format!(
+        r#"{{{{ define "{name}Header" }}}}## :pencil: Instructions{{{{ end }}}}"#
+    ));
+    s.push_str(&format!(
+        r#"{{{{ define "{name}" }}}}{{{{ if .Sections }}}}{{{{ range $sec := .Sections }}}}"#
+    ));
     s.push_str(r#"{{ if $sec.Name }}"#);
     s.push_str("\n\n### {{ $sec.Name }}");
     s.push_str(r#"{{ range $i, $s := $sec.Steps }}"#);
     s.push_str("\n\n#### Step {{ add1 $i }}\n\n");
-    s.push_str(r#"{{ wrap $.Config.WordWrap $s.Directions }}{{- end }}"#);
+    s.push_str(r#"{{ wrap $.Config.WordWrap $s.Directions }}"#);
+    s.push_str(step_suffix);
+    s.push_str(r#"{{- end }}"#);
     s.push_str(r#"{{ else }}"#);
     s.push_str(r#"{{ range $i, $s := $sec.Steps }}"#);
     s.push_str("\n\n### Step {{ add1 $i }}\n\n");
-    s.push_str(r#"{{ wrap $.Config.WordWrap $s.Directions }}{{- end }}"#);
+    s.push_str(r#"{{ wrap $.Config.WordWrap $s.Directions }}"#);
+    s.push_str(step_suffix);
+    s.push_str(r#"{{- end }}"#);
     s.push_str(r#"{{ end }}{{- end }}"#);
-    s.push_str(r#"{{ else }}{{ range $i, $a := .Steps }}"#);
+    s.push_str(r#"{{ else }}{{ range $i, $s := .Steps }}"#);
     s.push_str("\n\n### Step {{ add1 $i }}\n\n");
-    s.push_str(r#"{{ wrap $.Config.WordWrap .Directions }}{{- end }}{{ end }}{{ end }}"#);
-    s.push_str(r#"{{ define "cook.stepsSection" }}{{ template "cook.stepsHeader" . }}{{ template "cook.steps" . }}{{ end }}"#);
+    s.push_str(r#"{{ wrap $.Config.WordWrap $s.Directions }}"#);
+    s.push_str(step_suffix);
+    s.push_str(r#"{{- end }}{{ end }}{{ end }}"#);
+    s.push_str(&format!(
+        r#"{{{{ define "{name}Section" }}}}{{{{ template "{name}Header" . }}}}{{{{ template "{name}" . }}}}{{{{ end }}}}"#
+    ));
     s
+}
+
+fn get_steps_template() -> String {
+    build_steps_template("cook.steps", "")
 }
 
 fn get_notes_template() -> String {
@@ -177,42 +193,30 @@ fn get_notes_template() -> String {
 }
 
 fn get_steps_with_quoted_comments_template() -> String {
-    let mut s = String::new();
-    s.push_str(
-        r#"{{ define "cook.stepsWithQuotedCommentsHeader" }}## :pencil: Instructions{{ end }}"#,
-    );
-    s.push_str(r#"{{ define "cook.stepsWithQuotedComments" }}{{ range $i, $a := .Steps }}"#);
-    s.push_str("\n\n### Step {{add1 $i}}\n\n");
-    s.push_str(r#"{{ wrap $.Config.WordWrap .Directions }}"#);
-    s.push_str("\n\n");
-    s.push_str(r#"{{ range .Comments }}"#);
-    s.push_str("\n> ");
-    s.push_str(r#"{{.}}{{- end }}{{- end }}{{ end }}"#);
-    s.push_str(r#"{{ define "cook.stepsWithQuotedCommentsSection" }}{{ template "cook.stepsWithQuotedCommentsHeader" . }}{{ template "cook.stepsWithQuotedComments" . }}{{ end }}"#);
-    s
+    build_steps_template(
+        "cook.stepsWithQuotedComments",
+        r#"{{ range $s.Comments }}
+
+> {{ . }}{{- end }}"#,
+    )
 }
 
 fn get_steps_with_admonished_comments_template() -> String {
-    let mut s = String::new();
-    s.push_str(
-        r#"{{ define "cook.stepsWithAdmonishedCommentsHeader" }}## :pencil: Instructions{{ end }}"#,
-    );
-    s.push_str(r#"{{ define "cook.stepsWithAdmonishedComments" }}{{ range $i, $a := .Steps }}"#);
-    s.push_str("\n\n### Step {{add1 $i}}\n\n");
-    s.push_str(r#"{{ wrap $.Config.WordWrap .Directions }}"#);
-    s.push_str("\n\n");
-    s.push_str(r#"{{ range .Comments }}"#);
-    s.push_str("\n!!! note\n");
-    s.push_str(r#"{{ indent 6 . }}{{- end }}{{- end }}{{ end }}"#);
-    s.push_str(r#"{{ define "cook.stepsWithAdmonishedCommentsSection" }}{{ template "cook.stepsWithAdmonishedCommentsHeader" . }}{{ template "cook.stepsWithAdmonishedComments" . }}{{ end }}"#);
-    s
+    build_steps_template(
+        "cook.stepsWithAdmonishedComments",
+        r#"{{ range $s.Comments }}
+
+!!! note
+
+{{ indent 4 . }}{{- end }}"#,
+    )
 }
 
 fn get_source_template() -> String {
     let mut s = String::new();
     s.push_str(r#"{{ define "cook.sourceHeader" }}## :link: Source{{ end }}"#);
-    s.push_str(r#"{{- define "cook.source" }}- {{ getSource .Metadata.source }}{{ end }}"#);
-    s.push_str(r#"{{ define "cook.sourceSection" }}{{ if .Metadata.source }}"#);
+    s.push_str(r#"{{- define "cook.source" }}- {{ getSource (meta . "source") }}{{ end }}"#);
+    s.push_str(r#"{{ define "cook.sourceSection" }}{{ if meta . "source" }}"#);
     s.push_str("\n\n");
     s.push_str(r#"{{ template "cook.sourceHeader" . }}"#);
     s.push_str("\n\n");
@@ -299,6 +303,10 @@ fn sum_timers(args: &[Value]) -> Result<Value, FuncError> {
             for timer in timers {
                 if let Value::Map(timer_map) = timer {
                     let duration = match timer_map.get("Duration") {
+                        Some(Value::String(s)) => parse_range_bounds(s)
+                            .map(|(lo, hi)| lo.max(hi))
+                            .or_else(|| parse_fraction_or_float(s))
+                            .unwrap_or(0.0),
                         Some(v) => value_to_f64(v),
                         _ => 0.0,
                     };
@@ -554,15 +562,9 @@ fn indent(args: &[Value]) -> Result<Value, FuncError> {
     Ok(Value::String(result))
 }
 
-fn meta_fn(args: &[Value]) -> Result<Value, FuncError> {
-    if args.len() < 2 {
-        return Ok(Value::String(String::new()));
-    }
-    let Value::String(requested) = &args[1] else {
-        return Ok(Value::String(String::new()));
-    };
-    let lookup_in = |aliases: &crate::enrichment::MetadataAliases| -> Option<String> {
-        let (Value::Map(map) | Value::Object(map)) = &args[0] else {
+fn lookup_meta_value(target: &Value, requested: &str) -> Option<String> {
+    with_metadata_aliases(|aliases| {
+        let (Value::Map(map) | Value::Object(map)) = target else {
             return None;
         };
         if let Some(Value::Map(meta) | Value::Object(meta)) = map.get("Metadata") {
@@ -575,16 +577,19 @@ fn meta_fn(args: &[Value]) -> Result<Value, FuncError> {
             return None;
         }
         aliases.lookup_in_gtmpl(map, requested)
+    })
+}
+
+fn meta_fn(args: &[Value]) -> Result<Value, FuncError> {
+    if args.len() < 2 {
+        return Ok(Value::String(String::new()));
+    }
+    let Value::String(requested) = &args[1] else {
+        return Ok(Value::String(String::new()));
     };
-    let found = RENDER_CTX.with(|cell| {
-        if let Some(ctx) = cell.borrow().as_ref() {
-            lookup_in(&ctx.resources.metadata_aliases)
-        } else {
-            let defaults = crate::enrichment::MetadataAliases::default();
-            lookup_in(&defaults)
-        }
-    });
-    Ok(Value::String(found.unwrap_or_default()))
+    Ok(Value::String(
+        lookup_meta_value(&args[0], requested).unwrap_or_default(),
+    ))
 }
 
 fn with_metadata_aliases<R>(f: impl FnOnce(&crate::enrichment::MetadataAliases) -> R) -> R {
@@ -811,16 +816,7 @@ fn extract_string_list(val: &Value) -> Vec<String> {
 fn title_emoji_fn(args: &[Value]) -> Result<Value, FuncError> {
     let (title, categories) = match args {
         [Value::Map(root) | Value::Object(root), ..] => {
-            let meta_title = root
-                .get("Metadata")
-                .and_then(|v| match v {
-                    Value::Map(m) | Value::Object(m) => m.get("title"),
-                    _ => None,
-                })
-                .and_then(|v| match v {
-                    Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
-                    _ => None,
-                });
+            let meta_title = lookup_meta_value(&args[0], "title");
             let info_map = root.get("Info").and_then(|v| match v {
                 Value::Map(m) | Value::Object(m) => Some(m),
                 _ => None,
@@ -852,14 +848,26 @@ fn title_emoji_fn(args: &[Value]) -> Result<Value, FuncError> {
     Ok(Value::String(found.unwrap_or_default()))
 }
 
-fn extract_amount_fields(val: &Value) -> Option<(f64, String)> {
+enum ParsedQuantity {
+    Single(f64),
+    Range(f64, f64),
+}
+
+fn extract_amount_fields(val: &Value) -> Option<(ParsedQuantity, String)> {
     let (Value::Map(map) | Value::Object(map)) = val else {
         return None;
     };
     if let Some(Value::Bool(false)) = map.get("IsNumeric") {
         return None;
     }
-    let qty = map.get("Quantity").map(value_to_f64).unwrap_or(0.0);
+    let qty = match map.get("QuantityRaw") {
+        Some(Value::String(raw)) => parse_range_bounds(raw)
+            .map(|(lo, hi)| ParsedQuantity::Range(lo, hi))
+            .unwrap_or_else(|| {
+                ParsedQuantity::Single(map.get("Quantity").map(value_to_f64).unwrap_or(0.0))
+            }),
+        _ => ParsedQuantity::Single(map.get("Quantity").map(value_to_f64).unwrap_or(0.0)),
+    };
     let unit = match map.get("Unit") {
         Some(Value::String(s)) => s.clone(),
         _ => String::new(),
@@ -880,7 +888,14 @@ fn to_grams_fn(args: &[Value]) -> Result<Value, FuncError> {
         }
         // 3-arg form: `toGrams .Amount.Quantity .Amount.Unit .Name`
         [qty_val, Value::String(unit), Value::String(name), ..] => {
-            (value_to_f64(qty_val), unit.clone(), name.as_str())
+            let q = match qty_val {
+                Value::String(s) => parse_range_bounds(s)
+                    .map(|(lo, hi)| ParsedQuantity::Range(lo, hi))
+                    .or_else(|| parse_fraction_or_float(s).map(ParsedQuantity::Single))
+                    .unwrap_or_else(|| ParsedQuantity::Single(value_to_f64(qty_val))),
+                _ => ParsedQuantity::Single(value_to_f64(qty_val)),
+            };
+            (q, unit.clone(), name.as_str())
         }
         // 1-arg form: `toGrams .` (Ingredient map containing Amount and Name)
         [Value::Map(ing) | Value::Object(ing)] => {
@@ -899,14 +914,28 @@ fn to_grams_fn(args: &[Value]) -> Result<Value, FuncError> {
     };
 
     let grams = RENDER_CTX.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .and_then(|ctx| ctx.resources.weights.to_grams(qty, &unit, name))
+        let borrowed = cell.borrow();
+        let ctx = borrowed.as_ref()?;
+        match qty {
+            ParsedQuantity::Single(q) => ctx
+                .resources
+                .weights
+                .to_grams(q, &unit, name)
+                .map(|g| g.to_string()),
+            ParsedQuantity::Range(lo, hi) => {
+                match (
+                    ctx.resources.weights.to_grams(lo, &unit, name),
+                    ctx.resources.weights.to_grams(hi, &unit, name),
+                ) {
+                    (Some(a), Some(b)) if a == b => Some(a.to_string()),
+                    (Some(a), Some(b)) => Some(format!("{a}-{b}")),
+                    _ => None,
+                }
+            }
+        }
     });
 
-    Ok(Value::String(
-        grams.map(|g| g.to_string()).unwrap_or_default(),
-    ))
+    Ok(Value::String(grams.unwrap_or_default()))
 }
 
 pub(crate) fn format_yaml_map_entry(key: &str, val: &Value) -> String {
@@ -951,6 +980,16 @@ fn parse_fraction_or_float(raw: &str) -> Option<f64> {
         (Some(second), None) if second.contains('/') => Some(first + parse_piece(second)?),
         _ => None,
     }
+}
+
+fn parse_range_bounds(raw: &str) -> Option<(f64, f64)> {
+    let trimmed = raw.trim();
+    let (start_s, end_s) = trimmed
+        .split_once('-')
+        .or_else(|| trimmed.split_once('–'))?;
+    let start = parse_fraction_or_float(start_s)?;
+    let end = parse_fraction_or_float(end_s)?;
+    (start.is_finite() && end.is_finite() && start >= 0.0 && end >= 0.0).then_some((start, end))
 }
 
 fn parse_scale_factor(val: &Value) -> Option<f64> {
@@ -1036,12 +1075,7 @@ fn scale_amount_map(
     let raw_was_fraction = orig_raw.contains('/');
     let prefer_frac = prefers_fraction(&unit, raw_was_fraction);
 
-    if let Some((start_s, end_s)) = orig_raw.split_once('-')
-        && let (Some(start), Some(end)) = (
-            parse_fraction_or_float(start_s),
-            parse_fraction_or_float(end_s),
-        )
-    {
+    if let Some((start, end)) = parse_range_bounds(&orig_raw) {
         let s_scaled = start * factor;
         let e_scaled = end * factor;
         out.insert(
@@ -1076,12 +1110,7 @@ fn scale_gtmpl_value(val: &Value, factor: f64) -> Value {
     match val {
         Value::Number(_) => Value::Number(round_clean_f64(value_to_f64(val) * factor).into()),
         Value::String(s) => {
-            if let Some((start_s, end_s)) = s.split_once('-')
-                && let (Some(start), Some(end)) = (
-                    parse_fraction_or_float(start_s),
-                    parse_fraction_or_float(end_s),
-                )
-            {
+            if let Some((start, end)) = parse_range_bounds(s) {
                 let prefer_frac = s.contains('/');
                 return Value::String(format!(
                     "{}-{}",
@@ -1607,6 +1636,80 @@ fn is_asset_up_to_date(src: &Path, dest: &Path) -> bool {
     }
 }
 
+static RECOVERY_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn decode_lenient_jpeg_to_pnm(src: &Path) -> Result<Vec<u8>, String> {
+    use zune_jpeg::JpegDecoder;
+    use zune_jpeg::zune_core::bytestream::ZCursor;
+    use zune_jpeg::zune_core::colorspace::ColorSpace;
+    use zune_jpeg::zune_core::options::DecoderOptions;
+
+    let bytes = fs::read(src).map_err(|e| format!("read failed: {e}"))?;
+    let options = DecoderOptions::default()
+        .jpeg_set_out_colorspace(ColorSpace::RGB)
+        .set_strict_mode(false);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(&bytes), options);
+    let pixels = decoder
+        .decode()
+        .map_err(|e| format!("JPEG decode failed: {e:?}"))?;
+    let info = decoder
+        .info()
+        .ok_or_else(|| "missing JPEG image dimensions".to_string())?;
+    let w = info.width as usize;
+    let h = info.height as usize;
+    if w == 0 || h == 0 {
+        return Err("invalid JPEG dimensions".to_string());
+    }
+    let cs = decoder.output_colorspace();
+    let (magic, expected_len) = match cs {
+        Some(ColorSpace::RGB) => ("P6", w.saturating_mul(h).saturating_mul(3)),
+        Some(ColorSpace::Luma) => ("P5", w.saturating_mul(h)),
+        other => return Err(format!("unsupported decoded colorspace: {other:?}")),
+    };
+    if pixels.len() < expected_len {
+        return Err(format!(
+            "decoded buffer too short ({} < {})",
+            pixels.len(),
+            expected_len
+        ));
+    }
+    let header = format!("{magic}\n{w} {h}\n255\n");
+    let mut out = Vec::with_capacity(header.len() + expected_len);
+    out.extend_from_slice(header.as_bytes());
+    out.extend_from_slice(&pixels[..expected_len]);
+    Ok(out)
+}
+
+fn convert_truncated_jpeg_to_webp(
+    src: &Path,
+    dest: &Path,
+    cwebp_bin: &str,
+    quality: &str,
+) -> Result<(), String> {
+    let pnm = decode_lenient_jpeg_to_pnm(src)?;
+    let id = RECOVERY_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let tmp_pnm = std::env::temp_dir().join(format!(
+        "cook_docs_jpeg_recover_{}_{id}.ppm",
+        std::process::id()
+    ));
+    fs::write(&tmp_pnm, &pnm).map_err(|e| format!("write temp PNM failed: {e}"))?;
+    let result = std::process::Command::new(cwebp_bin)
+        .args(["-q", quality])
+        .arg(&tmp_pnm)
+        .arg("-o")
+        .arg(dest)
+        .output();
+    let _ = fs::remove_file(&tmp_pnm);
+    match result {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => Err(format!(
+            "cwebp PNM encode failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+        Err(e) => Err(format!("could not invoke {cwebp_bin}: {e}")),
+    }
+}
+
 fn copy_or_convert_asset_with(
     src: &Path,
     dest_dir: &Path,
@@ -1673,17 +1776,45 @@ fn copy_or_convert_asset_with_bins(
                     });
                 }
                 Ok(out) => {
-                    if !existed_before {
-                        let _ = fs::remove_file(&dest);
-                    }
                     let stderr = String::from_utf8_lossy(&out.stderr);
-                    log::warn!(
-                        "Failed converting {} to WebP via {} ({}); copying original file instead",
-                        src.display(),
-                        cwebp_bin,
-                        stderr.trim()
-                    );
-                    fell_back = true;
+                    if matches!(src_ext.as_str(), "jpg" | "jpeg") {
+                        match convert_truncated_jpeg_to_webp(src, &dest, cwebp_bin, &quality) {
+                            Ok(()) => {
+                                log::info!(
+                                    "Recovered truncated JPEG {} via pure-Rust decoder and converted to WebP",
+                                    src.display()
+                                );
+                                return Some(AssetCopyOutcome {
+                                    dest_name,
+                                    fell_back: false,
+                                });
+                            }
+                            Err(recover_err) => {
+                                if !existed_before {
+                                    let _ = fs::remove_file(&dest);
+                                }
+                                log::warn!(
+                                    "Failed converting {} to WebP via {} ({}); pure-Rust JPEG recovery also failed ({}); copying original file instead",
+                                    src.display(),
+                                    cwebp_bin,
+                                    stderr.trim(),
+                                    recover_err
+                                );
+                                fell_back = true;
+                            }
+                        }
+                    } else {
+                        if !existed_before {
+                            let _ = fs::remove_file(&dest);
+                        }
+                        log::warn!(
+                            "Failed converting {} to WebP via {} ({}); copying original file instead",
+                            src.display(),
+                            cwebp_bin,
+                            stderr.trim()
+                        );
+                        fell_back = true;
+                    }
                 }
                 Err(e) => {
                     if !existed_before {
@@ -1730,8 +1861,12 @@ fn copy_or_convert_asset_with_bins(
             });
         }
         let existed_before = dest.exists();
+        let mut cmd = std::process::Command::new(oxipng_bin);
+        if let Some(level) = config.optimize_png_level {
+            cmd.args(["-o", &level.to_string()]);
+        }
         // ponytail: delegates PNG optimization to external oxipng CLI to keep compile times/binary small -> embed oxipng crate if offline single-binary optimization is needed
-        match std::process::Command::new(oxipng_bin)
+        match cmd
             .args(["--strip", "safe", "--out"])
             .arg(&dest)
             .arg(src)
@@ -2326,7 +2461,7 @@ mod tests {
         print_documentation(&custom_recipe);
         let custom_md = fs::read_to_string(&custom_recipe.info.new_recipe_file_path).unwrap();
         assert!(custom_md.contains("> Stir gently"));
-        assert!(custom_md.contains("!!! note\n      Stir gently"));
+        assert!(custom_md.contains("!!! note\n\n    Stir gently"));
         assert!(custom_md.contains("## Metadata\n\n- "));
         assert!(custom_md.contains("## Comments\n\n- Stir gently"));
         assert!(
@@ -3488,10 +3623,481 @@ Simmer @apples{4}(peeled) [- or pears -] for ~{15%minutes}.
             custom_md.contains("serves=4|scaled=8|scaled_size=8"),
             "meta/scale:\n{custom_md}"
         );
+        assert!(
+            custom_md.contains("### Dough\n\n#### Step 1\n\n"),
+            "quoted/admonished dough section:\n{custom_md}"
+        );
+        assert!(
+            custom_md.contains("### Filling\n\n#### Step 1\n\n"),
+            "quoted/admonished filling section:\n{custom_md}"
+        );
         assert!(custom_md.contains("> keep cold"), "quoted:\n{custom_md}");
         assert!(
-            custom_md.contains("!!! note\n      or pears"),
+            custom_md.contains("!!! note\n\n    or pears"),
             "admonished:\n{custom_md}"
         );
+    }
+
+    #[test]
+    fn test_wave1_comment_step_sections_and_admonition_indent() {
+        let dir = TempDir::new("wave1_comment_sections");
+        let tpl = dir.0.join("comments.gotmpl");
+        fs::write(
+            &tpl,
+            "{{ template \"cook.stepsWithQuotedCommentsSection\" . }}\n\n{{ template \"cook.stepsWithAdmonishedCommentsSection\" . }}\n",
+        )
+        .unwrap();
+
+        let mut recipe = sample_recipe(&dir.0, false, false);
+        recipe.config.template_files = vec!["comments.gotmpl".to_string()];
+        recipe.sections = vec![
+            crate::types::Section {
+                name: String::new(),
+                notes: vec![],
+                steps: vec![Step {
+                    directions: "Preheat oven.".to_string(),
+                    timers: vec![],
+                    ingredients: vec![],
+                    cookware: vec![],
+                    comments: vec!["First line\nSecond line".to_string()],
+                }],
+            },
+            crate::types::Section {
+                name: "Sauce".to_string(),
+                notes: vec![],
+                steps: vec![Step {
+                    directions: "Simmer gently.".to_string(),
+                    timers: vec![],
+                    ingredients: vec![],
+                    cookware: vec![],
+                    comments: vec!["Watch heat".to_string(), "Season to taste".to_string()],
+                }],
+            },
+        ];
+
+        print_documentation(&recipe);
+        let md = fs::read_to_string(&recipe.info.new_recipe_file_path).unwrap();
+        assert!(md.contains("### Step 1\n\nPreheat oven."), "md:\n{md}");
+        assert!(
+            md.contains("### Sauce\n\n#### Step 1\n\nSimmer gently."),
+            "md:\n{md}"
+        );
+        assert!(
+            md.contains("!!! note\n\n    First line\n    Second line"),
+            "4-space multiline admonition:\n{md}"
+        );
+        assert!(
+            md.contains("> Watch heat\n\n> Season to taste"),
+            "multiple quoted comments:\n{md}"
+        );
+        assert!(
+            md.contains("!!! note\n\n    Watch heat\n\n!!! note\n\n    Season to taste"),
+            "multiple admonitions:\n{md}"
+        );
+        assert!(
+            !md.contains("!!! note\n      "),
+            "6-space indent must not appear:\n{md}"
+        );
+    }
+
+    #[test]
+    fn test_wave1_header_and_source_use_meta_helper() {
+        let dir = TempDir::new("wave1_meta_header_source");
+        let tpl = dir.0.join("hs.gotmpl");
+        fs::write(
+            &tpl,
+            "{{ template \"cook.headerSection\" . }}\n{{ template \"cook.sourceSection\" . }}\n",
+        )
+        .unwrap();
+
+        let emoji_path = dir.0.join("emoji.toml");
+        fs::write(
+            &emoji_path,
+            "[emoji.titles]\nbowl_with_spoon = [\"soup\"]\nstew = [\"stew\"]\n",
+        )
+        .unwrap();
+
+        let mut cfg = Config {
+            ignore_file: String::new(),
+            recipe_search_root: dir.0.to_string_lossy().to_string(),
+            template_files: vec!["hs.gotmpl".to_string()],
+            emoji_file: emoji_path.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+        cfg.metadata_aliases
+            .insert("source".to_string(), vec!["origin".to_string()]);
+        cfg.metadata_aliases
+            .insert("title".to_string(), vec!["heading".to_string()]);
+
+        // Capitalized keys
+        let cook_cap = dir.0.join("cap.cook");
+        fs::write(
+            &cook_cap,
+            "---\nTitle: Cap Soup\nSource: https://example.com/cap\n---\nBoil @water{1%cup}.\n",
+        )
+        .unwrap();
+        let resources = Arc::new(RenderResources::from_config(&cfg));
+        let recipe_cap =
+            crate::cook::parse_file_with_links(&cook_cap.to_string_lossy(), &cfg, None).unwrap();
+        assert!(try_print_documentation_with_resources(
+            &recipe_cap,
+            &resources
+        ));
+        let md_cap = fs::read_to_string(dir.0.join("cap.md")).unwrap();
+        assert!(
+            md_cap.contains("# :bowl_with_spoon: Cap Soup"),
+            "cap header:\n{md_cap}"
+        );
+        assert!(
+            md_cap.contains("## :link: Source\n\n- <https://example.com/cap>"),
+            "cap source:\n{md_cap}"
+        );
+
+        // Configured metadata_aliases
+        let cook_alias = dir.0.join("alias.cook");
+        fs::write(
+            &cook_alias,
+            "---\nheading: Alias Stew\norigin: Grandma Notebook\n---\nSimmer @water{1%cup}.\n",
+        )
+        .unwrap();
+        let recipe_alias =
+            crate::cook::parse_file_with_links(&cook_alias.to_string_lossy(), &cfg, None).unwrap();
+        assert!(try_print_documentation_with_resources(
+            &recipe_alias,
+            &resources
+        ));
+        let md_alias = fs::read_to_string(dir.0.join("alias.md")).unwrap();
+        assert!(
+            md_alias.contains("# :stew: Alias Stew"),
+            "alias header:\n{md_alias}"
+        );
+        assert!(
+            md_alias.contains("## :link: Source\n\n- Grandma Notebook"),
+            "alias source:\n{md_alias}"
+        );
+    }
+
+    #[test]
+    fn test_wave1_table_section_no_trailing_pipe_space() {
+        let dir = TempDir::new("wave1_table_pipes");
+        let tpl = dir.0.join("table.gotmpl");
+        fs::write(&tpl, "{{ template \"cook.tableSection\" . }}\n").unwrap();
+
+        let mut with_serves = sample_recipe(&dir.0, false, false);
+        with_serves.config.template_files = vec!["table.gotmpl".to_string()];
+        print_documentation(&with_serves);
+        let md_serves = fs::read_to_string(&with_serves.info.new_recipe_file_path).unwrap();
+        assert!(
+            md_serves.contains("|:----------------------------------:|:-----------------------:|"),
+            "with serves:\n{md_serves}"
+        );
+        assert!(!md_serves.contains(": |"), "with serves:\n{md_serves}");
+
+        let mut no_serves = sample_recipe(&dir.0, false, false);
+        no_serves.config.template_files = vec!["table.gotmpl".to_string()];
+        no_serves.metadata.remove("servings");
+        no_serves.metadata.remove("serves");
+        print_documentation(&no_serves);
+        let md_no_serves = fs::read_to_string(&no_serves.info.new_recipe_file_path).unwrap();
+        assert!(
+            md_no_serves.contains("|:-----------------------:|"),
+            "without serves:\n{md_no_serves}"
+        );
+        assert!(
+            !md_no_serves.contains(": |"),
+            "without serves:\n{md_no_serves}"
+        );
+    }
+
+    #[test]
+    fn test_wave2_sum_timers_uses_range_upper_bound() {
+        let dir = TempDir::new("wave2_timer_ranges");
+        let cfg = Config {
+            ignore_file: String::new(),
+            recipe_search_root: dir.0.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+        let resources = Arc::new(RenderResources::from_config(&cfg));
+
+        let single_path = dir.0.join("Single.cook");
+        fs::write(&single_path, "Bake @flour{1%cup} for ~{7-8%minutes}.\n").unwrap();
+        let single =
+            crate::cook::parse_file_with_links(&single_path.to_string_lossy(), &cfg, None).unwrap();
+        assert!(try_print_documentation_with_resources(&single, &resources));
+        let single_md = fs::read_to_string(dir.0.join("single.md")).unwrap();
+        assert!(
+            single_md.contains("| 8 minutes |"),
+            "table should use upper bound:\n{single_md}"
+        );
+        assert!(
+            single_md.contains("for 7-8 minutes."),
+            "step should preserve range:\n{single_md}"
+        );
+
+        let multi_path = dir.0.join("Multi.cook");
+        fs::write(
+            &multi_path,
+            "Bake @flour{1%cup} for ~{7-8%minutes}, then rest ~{10-12%minutes}.\n",
+        )
+        .unwrap();
+        let multi =
+            crate::cook::parse_file_with_links(&multi_path.to_string_lossy(), &cfg, None).unwrap();
+        assert!(try_print_documentation_with_resources(&multi, &resources));
+        let multi_md = fs::read_to_string(dir.0.join("multi.md")).unwrap();
+        assert!(
+            multi_md.contains("| 20 minutes |"),
+            "multi range sum:\n{multi_md}"
+        );
+
+        let sec_path = dir.0.join("Sec.cook");
+        fs::write(&sec_path, "Sear @butter{1%tbsp} for ~{30-45%seconds}.\n").unwrap();
+        let sec =
+            crate::cook::parse_file_with_links(&sec_path.to_string_lossy(), &cfg, None).unwrap();
+        assert!(try_print_documentation_with_resources(&sec, &resources));
+        let sec_md = fs::read_to_string(dir.0.join("sec.md")).unwrap();
+        assert!(
+            sec_md.contains("| 45 seconds |"),
+            "seconds range sum:\n{sec_md}"
+        );
+
+        let mut timer = std::collections::HashMap::new();
+        timer.insert("Duration".to_string(), Value::String("7-8".to_string()));
+        timer.insert("Unit".to_string(), Value::String("minutes".to_string()));
+        let mut step = std::collections::HashMap::new();
+        step.insert("Timers".to_string(), Value::Array(vec![Value::Map(timer)]));
+        assert_eq!(
+            sum_timers(&[Value::Array(vec![Value::Map(step)])]).unwrap(),
+            Value::String("8 minutes".to_string())
+        );
+    }
+
+    #[test]
+    fn test_wave2_to_grams_converts_quantity_ranges() {
+        let dir = TempDir::new("wave2_to_grams_ranges");
+        let weights_path = dir.0.join("weights.yaml");
+        fs::write(&weights_path, "flour: 120\n").unwrap();
+
+        let cook_path = dir.0.join("Bread.cook");
+        fs::write(
+            &cook_path,
+            "Mix @flour{1-2%cups}, @butter{2-3%oz}, @salt{1-2%tsp}, and @flour{100-200%g}.\n",
+        )
+        .unwrap();
+        let frac_path = dir.0.join("Frac.cook");
+        fs::write(&frac_path, "Whisk @flour{1/2-3/4%cup}.\n").unwrap();
+
+        let cfg = Config {
+            ignore_file: String::new(),
+            recipe_search_root: dir.0.to_string_lossy().to_string(),
+            weights_file: weights_path.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+        let resources = Arc::new(RenderResources::from_config(&cfg));
+
+        let bread =
+            crate::cook::parse_file_with_links(&cook_path.to_string_lossy(), &cfg, None).unwrap();
+        assert!(try_print_documentation_with_resources(&bread, &resources));
+        let bread_md = fs::read_to_string(dir.0.join("bread.md")).unwrap();
+        assert!(
+            bread_md.contains("- 1-2 cups (120-240 g) flour"),
+            "flour range:\n{bread_md}"
+        );
+        assert!(
+            bread_md.contains("- 2-3 oz (57-85 g) butter"),
+            "imperial mass range:\n{bread_md}"
+        );
+        assert!(
+            bread_md.contains("- 1-2 tsp salt\n"),
+            "excluded small unit should not convert:\n{bread_md}"
+        );
+        assert!(
+            bread_md.contains("- 100-200 g flour"),
+            "metric range should not convert:\n{bread_md}"
+        );
+
+        let frac =
+            crate::cook::parse_file_with_links(&frac_path.to_string_lossy(), &cfg, None).unwrap();
+        assert!(try_print_documentation_with_resources(&frac, &resources));
+        let frac_md = fs::read_to_string(dir.0.join("frac.md")).unwrap();
+        assert!(
+            frac_md.contains("- 1/2-3/4 cup (60-90 g) flour"),
+            "fraction range:\n{frac_md}"
+        );
+
+        let tpl = dir.0.join("ranges.gotmpl");
+        fs::write(
+            &tpl,
+            "three={{ toGrams \"1-2\" \"cups\" \"flour\" }}\n{{ range .Ingredients }}one={{ toGrams . }}\n{{ end }}{{ range (scale 2 .).Ingredients }}scaled={{ .Amount.QuantityRaw }} {{ .Amount.Unit }} ({{ toGrams .Amount .Name }} g) {{ .Name }}\n{{ end }}",
+        )
+        .unwrap();
+        let mut tpl_cfg = cfg;
+        tpl_cfg.template_files = vec!["ranges.gotmpl".to_string()];
+        let range_only_path = dir.0.join("Flour.cook");
+        fs::write(&range_only_path, "Add @flour{1-2%cups}.\n").unwrap();
+        let range_recipe =
+            crate::cook::parse_file_with_links(&range_only_path.to_string_lossy(), &tpl_cfg, None)
+                .unwrap();
+        assert!(try_print_documentation_with_resources(
+            &range_recipe,
+            &resources
+        ));
+        let custom_md = fs::read_to_string(dir.0.join("flour.md")).unwrap();
+        assert!(custom_md.contains("three=120-240\n"), "3-arg:\n{custom_md}");
+        assert!(custom_md.contains("one=120-240\n"), "1-arg:\n{custom_md}");
+        assert!(
+            custom_md.contains("scaled=2-4 cups (240-480 g) flour"),
+            "scaled range:\n{custom_md}"
+        );
+    }
+
+    #[test]
+    fn test_wave4_truncated_jpeg_recovery_and_oxipng_level() {
+        const VALID_8X8_JPEG: &[u8] = &[
+            0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00,
+            0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x06, 0x04, 0x05,
+            0x06, 0x05, 0x04, 0x06, 0x06, 0x05, 0x06, 0x07, 0x07, 0x06, 0x08, 0x0a, 0x10, 0x0a,
+            0x0a, 0x09, 0x09, 0x0a, 0x14, 0x0e, 0x0f, 0x0c, 0x10, 0x17, 0x14, 0x18, 0x18, 0x17,
+            0x14, 0x16, 0x16, 0x1a, 0x1d, 0x25, 0x1f, 0x1a, 0x1b, 0x23, 0x1c, 0x16, 0x16, 0x20,
+            0x2c, 0x20, 0x23, 0x26, 0x27, 0x29, 0x2a, 0x29, 0x19, 0x1f, 0x2d, 0x30, 0x2d, 0x28,
+            0x30, 0x25, 0x28, 0x29, 0x28, 0xff, 0xdb, 0x00, 0x43, 0x01, 0x07, 0x07, 0x07, 0x0a,
+            0x08, 0x0a, 0x13, 0x0a, 0x0a, 0x13, 0x28, 0x1a, 0x16, 0x1a, 0x28, 0x28, 0x28, 0x28,
+            0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28,
+            0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28,
+            0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28,
+            0x28, 0x28, 0x28, 0x28, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x08, 0x00, 0x08, 0x03,
+            0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xc4, 0x00, 0x1f, 0x00,
+            0x00, 0x01, 0x05, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b,
+            0xff, 0xc4, 0x00, 0xb5, 0x10, 0x00, 0x02, 0x01, 0x03, 0x03, 0x02, 0x04, 0x03, 0x05,
+            0x05, 0x04, 0x04, 0x00, 0x00, 0x01, 0x7d, 0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05,
+            0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07, 0x22, 0x71, 0x14, 0x32, 0x81,
+            0x91, 0xa1, 0x08, 0x23, 0x42, 0xb1, 0xc1, 0x15, 0x52, 0xd1, 0xf0, 0x24, 0x33, 0x62,
+            0x72, 0x82, 0x09, 0x0a, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x25, 0x26, 0x27, 0x28, 0x29,
+            0x2a, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48,
+            0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66,
+            0x67, 0x68, 0x69, 0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x83, 0x84,
+            0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99,
+            0x9a, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5,
+            0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca,
+            0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5,
+            0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9,
+            0xfa, 0xff, 0xc4, 0x00, 0x1f, 0x01, 0x00, 0x03, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+            0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05,
+            0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0xff, 0xc4, 0x00, 0xb5, 0x11, 0x00, 0x02, 0x01,
+            0x02, 0x04, 0x04, 0x03, 0x04, 0x07, 0x05, 0x04, 0x04, 0x00, 0x01, 0x02, 0x77, 0x00,
+            0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61,
+            0x71, 0x13, 0x22, 0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xa1, 0xb1, 0xc1, 0x09, 0x23,
+            0x33, 0x52, 0xf0, 0x15, 0x62, 0x72, 0xd1, 0x0a, 0x16, 0x24, 0x34, 0xe1, 0x25, 0xf1,
+            0x17, 0x18, 0x19, 0x1a, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x35, 0x36, 0x37, 0x38, 0x39,
+            0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57,
+            0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x73, 0x74, 0x75,
+            0x76, 0x77, 0x78, 0x79, 0x7a, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a,
+            0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6,
+            0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2,
+            0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7,
+            0xd8, 0xd9, 0xda, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2, 0xf3,
+            0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xff, 0xda, 0x00, 0x0c, 0x03, 0x01, 0x00,
+            0x02, 0x11, 0x03, 0x11, 0x00, 0x3f, 0x00, 0x8a, 0x8a, 0x28, 0xaf, 0x8f, 0x3e, 0xf8,
+            0xff, 0xd9,
+        ];
+
+        let dir = TempDir::new("wave4_images");
+        let trunc_jpg = dir.0.join("Pie.jpg");
+        // Drop trailing EOI marker (0xFF 0xD9) and last scan byte to simulate truncated JPEG
+        fs::write(&trunc_jpg, &VALID_8X8_JPEG[..VALID_8X8_JPEG.len() - 3]).unwrap();
+
+        let pnm = decode_lenient_jpeg_to_pnm(&trunc_jpg).expect("lenient JPEG decode failed");
+        assert!(pnm.starts_with(b"P6\n8 8\n255\n"));
+        assert_eq!(pnm.len(), b"P6\n8 8\n255\n".len() + 8 * 8 * 3);
+
+        let bad_jpg = dir.0.join("Bad.jpg");
+        fs::write(&bad_jpg, b"not-a-jpeg").unwrap();
+        assert!(decode_lenient_jpeg_to_pnm(&bad_jpg).is_err());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            // Mock cwebp fails on .jpg inputs and succeeds on recovered .ppm inputs
+            let mock_cwebp = dir.0.join("mock_cwebp.sh");
+            fs::write(
+                &mock_cwebp,
+                "#!/bin/sh\nout=\"\"\nprev=\"\"\nfor a in \"$@\"; do\n  if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi\n  prev=\"$a\"\n  case \"$a\" in *.jpg|*.jpeg) exit 1 ;; esac\ndone\nprintf 'RIFFxxxxWEBP' > \"$out\"\n",
+            )
+            .unwrap();
+            let mut perms = fs::metadata(&mock_cwebp).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&mock_cwebp, perms).unwrap();
+
+            let cfg_webp = Config {
+                convert_images: "webp".to_string(),
+                image_quality: 80,
+                ..Config::default()
+            };
+            let assets = dir.0.join("assets");
+            let outcome = copy_or_convert_asset_with_bins(
+                &trunc_jpg,
+                &assets,
+                "Pie.jpg",
+                &cfg_webp,
+                &mock_cwebp.to_string_lossy(),
+                "oxipng",
+            )
+            .unwrap();
+            assert_eq!(outcome.dest_name, "pie.webp");
+            assert!(!outcome.fell_back);
+            assert!(assets.join("pie.webp").exists());
+
+            // Real cwebp end-to-end check when available on PATH
+            if std::process::Command::new("cwebp")
+                .arg("-version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+            {
+                let real_dest = assets.join("pie-real.webp");
+                convert_truncated_jpeg_to_webp(&trunc_jpg, &real_dest, "cwebp", "80").unwrap();
+                let webp_bytes = fs::read(&real_dest).unwrap();
+                assert!(webp_bytes.starts_with(b"RIFF"));
+                assert_eq!(&webp_bytes[8..12], b"WEBP");
+            }
+
+            // Mock oxipng records invoked flags to verify -o 4 is passed before --strip safe
+            let png_src = dir.0.join("Cake.png");
+            fs::write(&png_src, b"fake-png").unwrap();
+            let args_log = dir.0.join("oxipng_args.txt");
+            let mock_oxipng = dir.0.join("mock_oxipng.sh");
+            fs::write(
+                &mock_oxipng,
+                format!(
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"{}\"\nout=\"\"\nprev=\"\"\nfor a in \"$@\"; do\n  if [ \"$prev\" = \"--out\" ]; then out=\"$a\"; fi\n  prev=\"$a\"\n  last=\"$a\"\ndone\ncp \"$last\" \"$out\"\n",
+                    args_log.display()
+                ),
+            )
+            .unwrap();
+            let mut ox_perms = fs::metadata(&mock_oxipng).unwrap().permissions();
+            ox_perms.set_mode(0o755);
+            fs::set_permissions(&mock_oxipng, ox_perms).unwrap();
+
+            let cfg_png = Config {
+                optimize_png: true,
+                optimize_png_level: Some(4),
+                ..Config::default()
+            };
+            let png_outcome = copy_or_convert_asset_with_bins(
+                &png_src,
+                &assets,
+                "Cake.png",
+                &cfg_png,
+                "cwebp",
+                &mock_oxipng.to_string_lossy(),
+            )
+            .unwrap();
+            assert_eq!(png_outcome.dest_name, "cake.png");
+            let recorded = fs::read_to_string(&args_log).unwrap();
+            assert!(
+                recorded.starts_with("-o 4 --strip safe --out "),
+                "recorded oxipng args: {recorded:?}"
+            );
+        }
     }
 }
