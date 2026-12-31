@@ -1344,15 +1344,33 @@ pub fn sanitize_and_rewrite_note_link(
         Some((p, f)) => (p, Some(f)),
         None => (trimmed, None),
     };
-    if path_part.is_empty() || path_part.starts_with('/') {
+    if path_part.is_empty() {
+        return fragment
+            .filter(|f| !f.is_empty())
+            .map(|_| trimmed.to_string());
+    }
+    if path_part.starts_with('/') {
         return None;
     }
-    let rel = resolve_recipe_reference_markdown_link(
+    let rel = if let Some(md_rel) = resolve_recipe_reference_markdown_link(
         path_part,
         current_recipe_path,
         current_output_path,
         config,
-    )?;
+    ) {
+        md_rel
+    } else if Path::new(path_part)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+        && !path_part.contains("..")
+        && current_output_path
+            .parent()
+            .is_some_and(|dir| dir.join(path_part).is_file())
+    {
+        path_part.to_string()
+    } else {
+        return None;
+    };
     match fragment {
         Some(frag) if !frag.is_empty() => Some(format!("{rel}#{frag}")),
         _ => Some(rel),
