@@ -903,6 +903,38 @@ fn extract_step_comments(raw: &str) -> Vec<Vec<String>> {
     result
 }
 
+fn format_note_run_text(run: &cooklang::model::TextRun) -> String {
+    match (run.strong, run.emphasis) {
+        (true, true) => format!("***{}***", run.value),
+        (true, false) => format!("**{}**", run.value),
+        (false, true) => format!("*{}*", run.value),
+        (false, false) => run.value.clone(),
+    }
+}
+
+fn render_note_to_markdown(note: &cooklang::model::Note) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    while i < note.items.len() {
+        if let Some(dest) = note.items[i].link.as_deref() {
+            let mut label = String::new();
+            while i < note.items.len() && note.items[i].link.as_deref() == Some(dest) {
+                label.push_str(&format_note_run_text(&note.items[i]));
+                i += 1;
+            }
+            if dest.contains(' ') {
+                out.push_str(&format!("[{label}](<{dest}>)"));
+            } else {
+                out.push_str(&format!("[{label}]({dest})"));
+            }
+        } else {
+            out.push_str(&format_note_run_text(&note.items[i]));
+            i += 1;
+        }
+    }
+    out
+}
+
 fn parse_sections_and_steps(
     parsed_recipe: &cooklang::Recipe,
     content: &str,
@@ -926,8 +958,9 @@ fn parse_sections_and_steps(
         let mut sec_notes = Vec::new();
         for item in &section.content {
             match item {
-                cooklang::model::Content::Text(text) => {
-                    let trimmed = text.trim();
+                cooklang::model::Content::Text(note) => {
+                    let rendered = render_note_to_markdown(note);
+                    let trimmed = rendered.trim();
                     if !trimmed.is_empty() {
                         sec_notes.push(trimmed.to_string());
                         notes.push(trimmed.to_string());
@@ -1845,5 +1878,34 @@ Fold @butter{1/2%cup}(softened) with @onion{1}(diced) [- optional shallots -].
         };
         assert_eq!(resolve_image_slug("My Pie.png", &cfg_exempt), "my-pie.png");
         assert_eq!(resolve_image_slug("My Pie.jpg", &cfg_exempt), "my-pie.webp");
+    }
+
+    #[test]
+    fn test_cooklang_024_notes_bom_ranges_and_modifiers() {
+        let dir = TempDir::new("cooklang_024");
+        let recipe_path = dir.0.join("Modern.cook");
+        let content = "\u{feff}---\ntitle: Modern\n---\n\n\
+> Plain note.\n\n\
+> Use *italic*, **bold**, ***both***, [link](https://example.com), [**bold** link](https://example.com), and [Spinach pie](<./Spinach pie.cook>).\n\n\
+Add @?flour{1–2%cup} and @salt{=1%tsp} in #?skillet{1-2}.\n";
+        fs::write(&recipe_path, content).unwrap();
+
+        let validation = validate_recipe_file(&recipe_path.to_string_lossy()).unwrap();
+        assert!(
+            validation.errors.is_empty(),
+            "errors: {:?}",
+            validation.errors
+        );
+
+        let parsed = parse_file(&recipe_path.to_string_lossy(), &default_config()).unwrap();
+        assert_eq!(
+            parsed.notes,
+            vec![
+                "Plain note.",
+                "Use *italic*, **bold**, ***both***, [link](https://example.com), [**bold** link](https://example.com), and [Spinach pie](<./Spinach pie.cook>).",
+            ]
+        );
+        assert_eq!(parsed.ingredients.len(), 2);
+        assert_eq!(parsed.cookware.len(), 1);
     }
 }

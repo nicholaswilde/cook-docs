@@ -9,7 +9,7 @@ description = "A tool for automatically generating markdown documentation for co
 clap = { version = "4.6.1", features = ["derive", "env"] }
 clap_complete = "4.6"
 clap_mangen = "0.3.3"
-cooklang = "0.18.7"
+cooklang = "0.24.3"
 env_logger = "0.11.10"
 figment = { version = "0.10.19", features = ["toml", "yaml", "json", "env"] }
 gtmpl-ng = "0.7.7"
