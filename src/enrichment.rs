@@ -1381,6 +1381,7 @@ impl Default for MetadataAliases {
                     "serving size",
                     "serving_size",
                     "yield",
+                    "makes",
                 ][..],
             ),
             (
