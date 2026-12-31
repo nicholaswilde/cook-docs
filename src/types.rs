@@ -303,6 +303,15 @@ pub struct Config {
     )]
     pub prune_nav: bool,
     #[serde(
+        rename = "NavIgnore",
+        alias = "nav-ignore",
+        alias = "nav_ignore",
+        alias = "navIgnore",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub nav_ignore: Vec<String>,
+    #[serde(
         rename = "Merge",
         alias = "merge",
         default,
@@ -360,6 +369,7 @@ impl Default for Config {
             ignored_ingredients: Vec::new(),
             nav_file: String::new(),
             prune_nav: false,
+            nav_ignore: Vec::new(),
             merge: false,
             force: false,
             recipe_files: Vec::new(),

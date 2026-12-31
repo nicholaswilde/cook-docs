@@ -122,7 +122,7 @@ Precedence order (highest to lowest): **CLI Flags** > **Environment Variables (`
 
 - `cook-docs [OPTIONS] [FILES]...`: Render discovered or targeted `.cook` recipes.
 - `cook-docs watch [--debounce MS]` (or `cook-docs --watch`): Watch recipes/templates and re-render affected files on save.
-- `cook-docs nav <audit|prune|dedupe|sync>`: Standalone Zensical/MkDocs navigation audit (`--strict`, `--include-unbacked-docs`), broken-entry pruning, deduplication, and sync (`--prune`), supporting `--dry-run` and `--json`.
+- `cook-docs nav <audit|prune|dedupe|sync>`: Standalone Zensical/MkDocs navigation audit (`--strict`, `--include-unbacked-docs`, `--ignore-rule`, `--strict-only`, `--ignore-unbacked`), broken-entry pruning, deduplication, and sync (`--prune`), supporting `--dry-run` and `--json`.
 - `cook-docs doctor` (alias `doc`): Validate configuration, inputs, templates, nav file, and permissions; pass `--check-recipes`, `--only <syntax,images,metadata,emojis,ignored,nav>`, `--strict`, `--strict-only`, `--ignore-warnings`, `--ignore-rule`, `--include-unbacked-docs`, and/or `--json`.
 - `cook-docs self-update` (alias `update`): Check (`--check`), install (`-y/--yes`), or pin (`--version <TAG>`) GitHub releases.
 - `cook-docs completions <bash|zsh|fish|powershell|elvish>`: Print shell autocompletion script.
@@ -141,7 +141,7 @@ Precedence order (highest to lowest): **CLI Flags** > **Environment Variables (`
 | `--assets-dir <DIR>` | `COOK_DOCS_ASSETS_DIR` | `assets_dir` | `""` | Copy companion images (slug-named) into directory |
 | `--image-ext <EXT>` | `COOK_DOCS_IMAGE_EXT` | `image_ext` | `""` | Unconditional extension override for `Info.ImageSlug` |
 | `--image-ext-map <PAIRS>` | `COOK_DOCS_IMAGE_EXT_MAP` | `image_ext_map` | `{}` | Per-extension `src=dst` map for `Info.ImageSlug` (e.g. `jpg=webp,jpeg=webp`) |
-| `--convert-images <FORMAT>` | `COOK_DOCS_CONVERT_IMAGES` | `convert_images` | `""` | Convert matching assets on copy (`webp` via `cwebp`; pure-Rust recovery for truncated JPEGs; skips up-to-date files unless `--force`; falls back to source ext on failure) |
+| `--convert-images <FORMAT>` / `--no-convert-images` | `COOK_DOCS_CONVERT_IMAGES` | `convert_images` | `""` | Convert matching assets on copy (`webp` via `cwebp`; pure-Rust recovery for truncated JPEGs; skips up-to-date files unless `--force`; falls back to source ext on failure; `--no-convert-images` overrides config/env) |
 | `--image-quality <1-100>` | `COOK_DOCS_IMAGE_QUALITY` | `image_quality` | `80` | Quality setting for `--convert-images` |
 | `--optimize-png` / `--no-optimize-png` | `COOK_DOCS_OPTIMIZE_PNG` | `optimize_png` | `false` | Optimize copied `.png` assets via `oxipng` when available (skips up-to-date files) |
 | `--optimize-png-level <0-6>` | `COOK_DOCS_OPTIMIZE_PNG_LEVEL` | `optimize_png_level` | unset | Optional `oxipng` optimization level preset (`-o <level>`) |
@@ -157,6 +157,7 @@ Precedence order (highest to lowest): **CLI Flags** > **Environment Variables (`
 | N/A | `COOK_DOCS_IGNORED_INGREDIENTS` | `ignored_ingredients` | `[]` | Inline list of ignored ingredients (merged with file) |
 | `--nav-file <PATH>` | `COOK_DOCS_NAV_FILE` | `nav_file` | `""` | Zensical (`zensical.toml`) or MkDocs (`mkdocs.yml`) nav file to sync |
 | `--prune-nav` / `--no-prune-nav` | `COOK_DOCS_PRUNE_NAV` | `prune_nav` | `false` | Remove broken local Markdown entries from `nav_file` during sync |
+| N/A | `COOK_DOCS_NAV_IGNORE` | `nav_ignore` | `[]` | Glob patterns ignored when scanning unbacked docs (`README.md` ignored by default; merged with `nav audit --ignore-unbacked`) |
 | `--merge` | `COOK_DOCS_MERGE` | `merge` | `false` | Non-destructively merge into existing Markdown files |
 | `--force` | `COOK_DOCS_FORCE` | N/A | `false` | Force full overwrite even when `merge = true` |
 | `-t, --template-files <PATHS>` | `COOK_DOCS_TEMPLATE_FILES` | `template_files` | `["recipe.md.gotmpl"]` | Comma-separated Go template paths |

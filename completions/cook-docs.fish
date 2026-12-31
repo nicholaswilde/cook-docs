@@ -1,6 +1,6 @@
 # Print an optspec for argparse to handle cmd's options that are independent of any subcommand.
 function __fish_cook_docs_global_optspecs
-    string join \n v/version C/config= d/dry-run no-dry-run j/jsonify json-array jobs= i/ignore-file= c/recipe-search-root= l/log-level= t/template-files= w/word-wrap= o/output-dir= assets-dir= image-ext= image-ext-map= convert-images= image-quality= optimize-png no-optimize-png optimize-png-level= emoji-file= weights-file= link-dirs= link-in-steps no-link-in-steps required-metadata= ignored-ingredients-file= nav-file= no-nav-sync prune-nav no-prune-nav merge no-merge force watch debounce= h/help
+    string join \n v/version C/config= d/dry-run no-dry-run j/jsonify json-array jobs= i/ignore-file= c/recipe-search-root= l/log-level= t/template-files= w/word-wrap= o/output-dir= assets-dir= image-ext= image-ext-map= convert-images= no-convert-images image-quality= optimize-png no-optimize-png optimize-png-level= emoji-file= weights-file= link-dirs= link-in-steps no-link-in-steps required-metadata= ignored-ingredients-file= nav-file= no-nav-sync prune-nav no-prune-nav merge no-merge force watch debounce= h/help
 end
 
 function __fish_cook_docs_needs_command
@@ -50,6 +50,7 @@ complete -c cook-docs -n "__fish_cook_docs_needs_command" -s d -l dry-run -d 'do
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -s j -l jsonify -d 'parse the recipe and display it in json format'
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_needs_command" -l no-convert-images -d 'disable convert_images configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l no-optimize-png -d 'disable optimize_png configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
@@ -94,6 +95,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -s d -l dry-r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -s j -l jsonify -d 'parse the recipe and display it in json format'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l no-convert-images -d 'disable convert_images configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l no-optimize-png -d 'disable optimize_png configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
@@ -129,6 +131,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -s d -l
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -s j -l jsonify -d 'parse the recipe and display it in json format'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l no-convert-images -d 'disable convert_images configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l no-optimize-png -d 'disable optimize_png configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
@@ -164,6 +167,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -s d -l dry-run
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -s j -l jsonify -d 'parse the recipe and display it in json format'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l no-convert-images -d 'disable convert_images configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l no-optimize-png -d 'disable optimize_png configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
@@ -207,6 +211,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -s d -l dry-
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -s j -l jsonify -d 'parse the recipe and display it in json format'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l no-convert-images -d 'disable convert_images configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l no-optimize-png -d 'disable optimize_png configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
@@ -243,6 +248,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -s j -l jsonify -d 'parse the recipe and display it in json format'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -l no-convert-images -d 'disable convert_images configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -l no-optimize-png -d 'disable optimize_png configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
@@ -259,6 +265,9 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -f -a "dedupe" -d 'Remove duplicate entries from nav_file'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -f -a "sync" -d 'Sync discovered .cook recipes into nav_file without rendering Markdown'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l ignore-rule -d 'Comma-separated nav rules to ignore (nav_broken,nav_duplicate,nav_missing,nav_unbacked)' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l strict-only -d 'Comma-separated nav rules whose warnings fail health (nav_duplicate,nav_missing,nav_unbacked)' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l ignore-unbacked -d 'Comma-separated glob patterns to ignore when scanning unbacked docs (merged with nav_ignore)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -s C -l config -d 'path to configuration file (TOML, YAML, or JSON)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l jobs -d 'maximum concurrent worker threads for rendering recipes' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -s i -l ignore-file -d 'filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")' -r
@@ -286,6 +295,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -s j -l jsonify -d 'parse the recipe and display it in json format'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l no-convert-images -d 'disable convert_images configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l no-optimize-png -d 'disable optimize_png configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
@@ -322,6 +332,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -s j -l jsonify -d 'parse the recipe and display it in json format'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l no-convert-images -d 'disable convert_images configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l no-optimize-png -d 'disable optimize_png configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
@@ -358,6 +369,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -s j -l jsonify -d 'parse the recipe and display it in json format'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l no-convert-images -d 'disable convert_images configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l no-optimize-png -d 'disable optimize_png configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
@@ -395,6 +407,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -s j -l jsonify -d 'parse the recipe and display it in json format'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l no-convert-images -d 'disable convert_images configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l no-optimize-png -d 'disable optimize_png configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'
@@ -438,6 +451,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -s d -l
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -s j -l jsonify -d 'parse the recipe and display it in json format'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l json-array -d 'always emit a JSON array for --jsonify even when rendering one recipe'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l no-convert-images -d 'disable convert_images configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l optimize-png -d 'optimize copied .png companion images using oxipng when available'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l no-optimize-png -d 'disable optimize_png configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l link-in-steps -d 'cross-link matching @ingredient references inside step directions'

@@ -51,6 +51,7 @@ _cook-docs() {
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'(--convert-images)--no-convert-images[disable convert_images configured in config file or environment]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
@@ -110,6 +111,7 @@ _arguments "${_arguments_options[@]}" : \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'(--convert-images)--no-convert-images[disable convert_images configured in config file or environment]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
@@ -159,6 +161,7 @@ _arguments "${_arguments_options[@]}" : \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'(--convert-images)--no-convert-images[disable convert_images configured in config file or environment]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
@@ -209,6 +212,7 @@ _arguments "${_arguments_options[@]}" : \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'(--convert-images)--no-convert-images[disable convert_images configured in config file or environment]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
@@ -266,6 +270,7 @@ _arguments "${_arguments_options[@]}" : \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'(--convert-images)--no-convert-images[disable convert_images configured in config file or environment]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
@@ -317,6 +322,7 @@ _arguments "${_arguments_options[@]}" : \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'(--convert-images)--no-convert-images[disable convert_images configured in config file or environment]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
@@ -341,6 +347,9 @@ _arguments "${_arguments_options[@]}" : \
         case $line[1] in
             (audit)
 _arguments "${_arguments_options[@]}" : \
+'*--ignore-rule=[Comma-separated nav rules to ignore (nav_broken,nav_duplicate,nav_missing,nav_unbacked)]:RULES:_default' \
+'*--strict-only=[Comma-separated nav rules whose warnings fail health (nav_duplicate,nav_missing,nav_unbacked)]:RULES:_default' \
+'*--ignore-unbacked=[Comma-separated glob patterns to ignore when scanning unbacked docs (merged with nav_ignore)]:GLOBS:_default' \
 '-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
@@ -377,6 +386,7 @@ _arguments "${_arguments_options[@]}" : \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'(--convert-images)--no-convert-images[disable convert_images configured in config file or environment]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
@@ -427,6 +437,7 @@ _arguments "${_arguments_options[@]}" : \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'(--convert-images)--no-convert-images[disable convert_images configured in config file or environment]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
@@ -477,6 +488,7 @@ _arguments "${_arguments_options[@]}" : \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'(--convert-images)--no-convert-images[disable convert_images configured in config file or environment]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
@@ -528,6 +540,7 @@ _arguments "${_arguments_options[@]}" : \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'(--convert-images)--no-convert-images[disable convert_images configured in config file or environment]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \
@@ -621,6 +634,7 @@ _arguments "${_arguments_options[@]}" : \
 '-j[parse the recipe and display it in json format]' \
 '--jsonify[parse the recipe and display it in json format]' \
 '--json-array[always emit a JSON array for --jsonify even when rendering one recipe]' \
+'(--convert-images)--no-convert-images[disable convert_images configured in config file or environment]' \
 '--optimize-png[optimize copied .png companion images using oxipng when available]' \
 '(--optimize-png)--no-optimize-png[disable optimize_png configured in config file or environment]' \
 '--link-in-steps[cross-link matching @ingredient references inside step directions]' \

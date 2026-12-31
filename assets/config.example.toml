@@ -48,7 +48,7 @@
 
 # Optional image conversion when copying assets into assets_dir (supports "webp" via cwebp).
 # Defaults to converting .jpg/.jpeg while leaving .png/.webp untouched unless overridden by image_ext_map.
-# CLI: --convert-images <FORMAT> | Env: COOK_DOCS_CONVERT_IMAGES
+# CLI: --convert-images <FORMAT> / --no-convert-images | Env: COOK_DOCS_CONVERT_IMAGES
 # convert_images = ""
 
 # Output quality (1-100) used when convert_images is enabled.
@@ -93,6 +93,10 @@
 # Remove broken local Markdown entries from nav_file during sync.
 # CLI: --prune-nav | Env: COOK_DOCS_PRUNE_NAV
 # prune_nav = false
+
+# Glob patterns ignored when scanning unbacked docs (merged with --ignore-unbacked; README.md is always ignored).
+# CLI: nav audit --ignore-unbacked <GLOBS> | Env: COOK_DOCS_NAV_IGNORE
+# nav_ignore = []
 
 # -----------------------------------------------------------------------------
 # Templates & Formatting

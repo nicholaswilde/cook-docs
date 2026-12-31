@@ -4303,3 +4303,181 @@ Breads = [
         "audit_json: {audit_json}"
     );
 }
+
+#[test]
+fn regression_wave2_nav_audit_filters_doctor_ok_and_no_convert_images() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+
+    let dir = TempDir::new("wave2_nav_doctor_cli");
+    let cook = dir.path().join("cook");
+    let docs = dir.path().join("docs");
+    fs::create_dir_all(cook.join("breads")).unwrap();
+    fs::create_dir_all(docs.join("breads")).unwrap();
+    fs::create_dir_all(docs.join("notes")).unwrap();
+
+    fs::write(cook.join("breads/Sourdough.cook"), "Mix @flour{500%g}.\n").unwrap();
+    fs::write(cook.join("breads/Missing.cook"), "Mix @water{300%g}.\n").unwrap();
+    fs::write(docs.join("breads/sourdough.md"), "# Sourdough\n").unwrap();
+    fs::write(docs.join("README.md"), "# Docs\n").unwrap();
+    fs::write(docs.join("notes/unlinked.md"), "# Note\n").unwrap();
+
+    let cfg_path = dir.path().join(".cookdocs.toml");
+    fs::write(&cfg_path, "convert_images = \"webp\"\n").unwrap();
+
+    // #130: --no-convert-images overrides convert_images = "webp" for doctor-only CI
+    let doc_no_webp = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-C",
+            &cfg_path.to_string_lossy(),
+            "--no-convert-images",
+            "-c",
+            "cook",
+            "doctor",
+            "--strict",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        doc_no_webp.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&doc_no_webp.stdout),
+        String::from_utf8_lossy(&doc_no_webp.stderr)
+    );
+    let doc_no_webp_json: serde_json::Value = serde_json::from_slice(&doc_no_webp.stdout).unwrap();
+    assert!(
+        !doc_no_webp_json["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["category"] == "convert_images"),
+        "expected no convert_images check: {doc_no_webp_json}"
+    );
+
+    let nav_path = dir.path().join("zensical.toml");
+    fs::write(
+        &nav_path,
+        r#"[project]
+docs_dir = "docs"
+nav = [
+  { Breads = [
+    { Sourdough = "breads/sourdough.md" },
+    { Sourdough = "breads/sourdough.md" },
+  ] },
+]
+"#,
+    )
+    .unwrap();
+
+    // #129: nav audit with --ignore-rule, --strict-only, --ignore-unbacked
+    let audit_fail = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            "cook",
+            "-o",
+            "docs",
+            "--nav-file",
+            "zensical.toml",
+            "nav",
+            "audit",
+            "--include-unbacked-docs",
+            "--ignore-rule",
+            "nav_missing",
+            "--strict-only",
+            "nav_duplicate",
+            "--ignore-unbacked",
+            "notes/**",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(!audit_fail.status.success());
+    let fail_json: serde_json::Value = serde_json::from_slice(&audit_fail.stdout).unwrap();
+    assert_eq!(fail_json["healthy"], false, "{fail_json}");
+    assert_eq!(fail_json["missing_entries"], serde_json::json!([]));
+    assert_eq!(fail_json["unbacked_docs"], serde_json::json!([]));
+    assert_eq!(fail_json["duplicate_entries"].as_array().unwrap().len(), 1);
+
+    let audit_ok = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            "cook",
+            "-o",
+            "docs",
+            "--nav-file",
+            "zensical.toml",
+            "nav",
+            "audit",
+            "--include-unbacked-docs",
+            "--ignore-rule",
+            "nav_missing,nav_duplicate",
+            "--strict",
+            "--ignore-unbacked",
+            "notes/**",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        audit_ok.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&audit_ok.stdout),
+        String::from_utf8_lossy(&audit_ok.stderr)
+    );
+    let ok_json: serde_json::Value = serde_json::from_slice(&audit_ok.stdout).unwrap();
+    assert_eq!(ok_json["healthy"], true, "{ok_json}");
+    assert_eq!(ok_json["broken_entries"], serde_json::json!([]));
+    assert_eq!(ok_json["duplicate_entries"], serde_json::json!([]));
+    assert_eq!(ok_json["missing_entries"], serde_json::json!([]));
+    assert_eq!(ok_json["unbacked_docs"], serde_json::json!([]));
+
+    // #132: doctor --only nav emits [OK] Nav integrity valid: when no findings remain after filtering
+    fs::write(
+        &nav_path,
+        r#"[project]
+docs_dir = "docs"
+nav = [
+  { Breads = [
+    { Sourdough = "breads/sourdough.md" },
+  ] },
+]
+"#,
+    )
+    .unwrap();
+    let doc_nav_ok = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            "cook",
+            "-o",
+            "docs",
+            "--nav-file",
+            "zensical.toml",
+            "doctor",
+            "--only",
+            "nav",
+            "--ignore-rule",
+            "nav_missing",
+        ],
+        &[],
+    );
+    assert!(
+        doc_nav_ok.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&doc_nav_ok.stderr)
+    );
+    let doc_nav_stdout = String::from_utf8_lossy(&doc_nav_ok.stdout);
+    assert!(
+        doc_nav_stdout.contains("[OK]    Nav integrity valid:"),
+        "stdout:\n{doc_nav_stdout}"
+    );
+}

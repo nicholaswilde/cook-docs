@@ -331,6 +331,16 @@ pub fn audit_nav_file_with_options(
     expected_entries: &[NavEntry],
     unbacked_scan_dir: Option<&Path>,
 ) -> Result<NavAuditReport, String> {
+    audit_nav_file_with_ignore(nav_file, expected_entries, unbacked_scan_dir, &[])
+}
+
+/// Audit a nav file with optional unbacked-doc scanning and glob ignore patterns.
+pub fn audit_nav_file_with_ignore(
+    nav_file: &Path,
+    expected_entries: &[NavEntry],
+    unbacked_scan_dir: Option<&Path>,
+    ignore_globs: &[String],
+) -> Result<NavAuditReport, String> {
     let format = detect_nav_format(nav_file)?;
     let content = fs::read_to_string(nav_file)
         .map_err(|e| format!("Could not read nav file '{}': {}", nav_file.display(), e))?;
@@ -445,6 +455,28 @@ pub fn audit_nav_file_with_options(
     if let Some(scan_dir) = unbacked_scan_dir
         && scan_dir.is_dir()
     {
+        let ignore_matcher = if ignore_globs.iter().any(|g| !g.trim().is_empty()) {
+            let mut builder = ignore::gitignore::GitignoreBuilder::new("");
+            builder
+                .case_insensitive(true)
+                .map_err(|e| format!("Failed to configure nav ignore matcher: {e}"))?;
+            for raw_glob in ignore_globs {
+                let pat = raw_glob.trim();
+                if pat.is_empty() {
+                    continue;
+                }
+                builder
+                    .add_line(None, pat)
+                    .map_err(|e| format!("Invalid nav_ignore glob '{}': {}", pat, e))?;
+            }
+            Some(
+                builder
+                    .build()
+                    .map_err(|e| format!("Invalid nav_ignore patterns: {e}"))?,
+            )
+        } else {
+            None
+        };
         let scan_resolved = resolve_path_best_effort(scan_dir);
         for entry in walkdir::WalkDir::new(scan_dir)
             .follow_links(false)
@@ -478,7 +510,13 @@ pub fn audit_nav_file_with_options(
             };
             let rel_norm = normalize_rel_path(&rel_raw);
             let rel_lc = rel_norm.to_ascii_lowercase();
+            let ignored = is_default_ignored_unbacked(&rel_norm)
+                || ignore_matcher.as_ref().is_some_and(|m| {
+                    m.matched_path_or_any_parents(Path::new(&rel_norm), false)
+                        .is_ignore()
+                });
             if !rel_lc.is_empty()
+                && !ignored
                 && !seen_paths.contains(&rel_lc)
                 && !expected_paths_lc.contains(&rel_lc)
             {
@@ -647,6 +685,20 @@ fn format_section_display(display_path: &[String]) -> String {
 fn is_index_page(rel_path: &str) -> bool {
     let norm = normalize_rel_path(rel_path).to_ascii_lowercase();
     norm == "index.md" || norm.ends_with("/index.md")
+}
+
+fn is_default_ignored_unbacked(rel_path: &str) -> bool {
+    let norm = normalize_rel_path(rel_path).to_ascii_lowercase();
+    norm == "readme.md" || norm.ends_with("/readme.md")
+}
+
+fn nav_rule_matches_selector(rule: &str, kind: &str, selector: &str) -> bool {
+    let sel = selector.trim().to_ascii_lowercase();
+    !sel.is_empty()
+        && (sel == "nav"
+            || sel == "nav_file"
+            || rule.eq_ignore_ascii_case(&sel)
+            || kind.eq_ignore_ascii_case(&sel))
 }
 
 /// Produce slug variants for a nav section segment (e.g. "Cookies & Bars" -> ["cookies-and-bars", "cookies-bars"]).
@@ -2990,6 +3042,9 @@ pub fn run_nav_command(
         crate::config::NavSubcommand::Audit {
             strict,
             include_unbacked_docs,
+            ignore_rules,
+            strict_only,
+            ignore_unbacked,
         } => {
             let recipes = discover_recipes(false)?;
             let expected = expected_nav_entries(&recipes, config, &nav_path);
@@ -3001,12 +3056,42 @@ pub fn run_nav_command(
                     resolve_nav_docs_root(&nav_path, docs_dir_hint.as_deref())
                 }
             });
-            let audit = audit_nav_file_with_options(&nav_path, &expected, scan_dir.as_deref())?;
+            let mut combined_ignore = config.nav_ignore.clone();
+            combined_ignore.extend(ignore_unbacked);
+            let mut audit = audit_nav_file_with_ignore(
+                &nav_path,
+                &expected,
+                scan_dir.as_deref(),
+                &combined_ignore,
+            )?;
+            let rule_ignored = |rule: &str, kind: &str| {
+                ignore_rules
+                    .iter()
+                    .any(|sel| nav_rule_matches_selector(rule, kind, sel))
+            };
+            if rule_ignored("nav_broken", "broken") {
+                audit.broken_entries.clear();
+            }
+            if rule_ignored("nav_duplicate", "duplicate") {
+                audit.duplicate_entries.clear();
+            }
+            if rule_ignored("nav_missing", "missing") {
+                audit.missing_entries.clear();
+            }
+            if rule_ignored("nav_unbacked", "unbacked") {
+                audit.unbacked_docs.clear();
+            }
+            let rule_strict = |rule: &str, kind: &str| {
+                strict
+                    || strict_only
+                        .iter()
+                        .any(|sel| nav_rule_matches_selector(rule, kind, sel))
+            };
             let healthy = audit.broken_entries.is_empty()
-                && (!strict
-                    || (audit.duplicate_entries.is_empty()
-                        && audit.missing_entries.is_empty()
-                        && audit.unbacked_docs.is_empty()));
+                && !(rule_strict("nav_duplicate", "duplicate")
+                    && !audit.duplicate_entries.is_empty())
+                && !(rule_strict("nav_missing", "missing") && !audit.missing_entries.is_empty())
+                && !(rule_strict("nav_unbacked", "unbacked") && !audit.unbacked_docs.is_empty());
             if json {
                 let payload = serde_json::json!({
                     "action": "audit",
@@ -3878,6 +3963,140 @@ nav:
             assert!(rep.changes.is_empty(), "YAML prune={prune_nav}: {rep:?}");
             assert_eq!(fs::read_to_string(&yaml_path).unwrap(), yaml_src);
         }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_wave2_nav_audit_ignore_rule_strict_only_and_unbacked_globs() {
+        let dir = std::env::temp_dir().join(format!(
+            "cook_docs_nav_wave2_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+
+        let cook = dir.join("cook");
+        let docs = dir.join("docs");
+        fs::create_dir_all(cook.join("breads")).unwrap();
+        fs::create_dir_all(docs.join("breads")).unwrap();
+        fs::create_dir_all(docs.join("sub")).unwrap();
+        fs::create_dir_all(docs.join("notes")).unwrap();
+        fs::create_dir_all(docs.join("drafts")).unwrap();
+
+        fs::write(cook.join("breads/Sourdough.cook"), "Mix @flour{500%g}.\n").unwrap();
+        fs::write(cook.join("breads/Missing.cook"), "Mix @water{300%g}.\n").unwrap();
+
+        fs::write(docs.join("README.md"), "# Docs\n").unwrap();
+        fs::write(docs.join("sub/README.md"), "# Sub\n").unwrap();
+        fs::write(docs.join("notes/unlinked.md"), "# Note\n").unwrap();
+        fs::write(docs.join("drafts/wip.draft.md"), "# Draft\n").unwrap();
+        fs::write(docs.join("breads/sourdough.md"), "# Sourdough\n").unwrap();
+        fs::write(docs.join("breads/orphan.md"), "# Orphan\n").unwrap();
+
+        let nav_path = dir.join("zensical.toml");
+        fs::write(
+            &nav_path,
+            r#"[project]
+docs_dir = "docs"
+nav = [
+  { Breads = [
+    { Sourdough = "breads/sourdough.md" },
+    { Sourdough = "breads/sourdough.md" },
+  ] },
+]
+"#,
+        )
+        .unwrap();
+
+        // README.md and sub/README.md are ignored by default; globs ignore notes/** and *.draft.md
+        let audit = audit_nav_file_with_ignore(
+            &nav_path,
+            &[],
+            Some(&docs),
+            &["notes/**".to_string(), "*.draft.md".to_string()],
+        )
+        .unwrap();
+        assert_eq!(audit.unbacked_docs, vec!["breads/orphan.md"]);
+
+        let config = crate::types::Config {
+            recipe_search_root: cook.to_string_lossy().to_string(),
+            output_dir: docs.to_string_lossy().to_string(),
+            nav_file: nav_path.to_string_lossy().to_string(),
+            ..crate::types::Config::default()
+        };
+
+        // --ignore-rule nav_missing removes missing_entries; --strict-only nav_duplicate fails
+        let mut out = Vec::new();
+        let ok = run_nav_command(
+            crate::config::NavSubcommand::Audit {
+                strict: false,
+                include_unbacked_docs: true,
+                ignore_rules: vec!["nav_missing".to_string()],
+                strict_only: vec!["nav_duplicate".to_string()],
+                ignore_unbacked: vec!["notes/**".to_string(), "*.draft.md".to_string()],
+            },
+            &config,
+            true,
+            &mut out,
+        )
+        .unwrap();
+        assert!(!ok);
+        let json: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(json["healthy"], false);
+        assert_eq!(json["missing_entries"], serde_json::json!([]));
+        assert_eq!(json["duplicate_entries"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            json["unbacked_docs"],
+            serde_json::json!(["breads/orphan.md"])
+        );
+
+        // Ignoring duplicate lets --strict-only nav_duplicate pass even with missing/unbacked
+        out.clear();
+        let ok = run_nav_command(
+            crate::config::NavSubcommand::Audit {
+                strict: false,
+                include_unbacked_docs: true,
+                ignore_rules: vec!["nav_duplicate".to_string()],
+                strict_only: vec!["nav_duplicate".to_string()],
+                ignore_unbacked: Vec::new(),
+            },
+            &config,
+            true,
+            &mut out,
+        )
+        .unwrap();
+        assert!(ok);
+
+        // --strict passes when missing/duplicate ignored and all unbacked docs covered by globs
+        out.clear();
+        let ok = run_nav_command(
+            crate::config::NavSubcommand::Audit {
+                strict: true,
+                include_unbacked_docs: true,
+                ignore_rules: vec!["nav_missing".to_string(), "nav_duplicate".to_string()],
+                strict_only: Vec::new(),
+                ignore_unbacked: vec![
+                    "notes/**".to_string(),
+                    "*.draft.md".to_string(),
+                    "breads/orphan.md".to_string(),
+                ],
+            },
+            &config,
+            true,
+            &mut out,
+        )
+        .unwrap();
+        assert!(ok);
+        let json: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(json["healthy"], true);
+        assert_eq!(json["broken_entries"], serde_json::json!([]));
+        assert_eq!(json["duplicate_entries"], serde_json::json!([]));
+        assert_eq!(json["missing_entries"], serde_json::json!([]));
+        assert_eq!(json["unbacked_docs"], serde_json::json!([]));
 
         let _ = fs::remove_dir_all(&dir);
     }
