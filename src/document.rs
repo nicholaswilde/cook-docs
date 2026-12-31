@@ -94,7 +94,7 @@ fn get_ingredients_template() -> String {
         "{{ else }}{{ linkRecipe .Name }} ({{ .Amount.QuantityRaw }}){{ if .Note }}, {{ .Note }}{{ end }}{{ end }}",
         "{{ else }}",
         "{{ linkRecipe .Name }}{{ if .Note }}, {{ .Note }}{{ end }}",
-        "{{ end }}"
+        "{{ end }}{{ if .Optional }} (optional){{ end }}"
     );
     let mut s = String::new();
     s.push_str(r#"{{ define "cook.ingredientsHeader" }}## :salt: Ingredients{{ end }}"#);
@@ -122,7 +122,7 @@ fn get_cookware_template() -> String {
         "{{ .QuantityRaw }} {{ .Name }}",
         "{{ else }}",
         "{{ .Name }}",
-        "{{ end }}"
+        "{{ end }}{{ if .Note }}, {{ .Note }}{{ end }}{{ if .Optional }} (optional){{ end }}"
     );
     let mut s = String::new();
     s.push_str(r#"{{ define "cook.cookwareHeader" }}## :cooking: Cookware{{ end }}"#);
@@ -302,13 +302,24 @@ fn sum_timers(args: &[Value]) -> Result<Value, FuncError> {
         } {
             for timer in timers {
                 if let Value::Map(timer_map) = timer {
-                    let duration = match timer_map.get("Duration") {
+                    let parsed_duration = match timer_map.get("Duration") {
                         Some(Value::String(s)) => parse_range_bounds(s)
                             .map(|(lo, hi)| lo.max(hi))
                             .or_else(|| parse_fraction_or_float(s))
                             .unwrap_or(0.0),
                         Some(v) => value_to_f64(v),
                         _ => 0.0,
+                    };
+                    let duration = if parsed_duration > 0.0 {
+                        parsed_duration
+                    } else {
+                        match timer_map.get("DurationRaw") {
+                            Some(Value::String(s)) => parse_range_bounds(s)
+                                .map(|(lo, hi)| lo.max(hi))
+                                .or_else(|| parse_fraction_or_float(s))
+                                .unwrap_or(0.0),
+                            _ => parsed_duration,
+                        }
                     };
                     let unit = match timer_map.get("Unit") {
                         Some(Value::String(s)) => s.trim().to_ascii_lowercase(),
@@ -1000,7 +1011,8 @@ fn parse_range_bounds(raw: &str) -> Option<(f64, f64)> {
     let trimmed = raw.trim();
     let (start_s, end_s) = trimmed
         .split_once('-')
-        .or_else(|| trimmed.split_once('–'))?;
+        .or_else(|| trimmed.split_once('–'))
+        .or_else(|| trimmed.split_once('—'))?;
     let start = parse_fraction_or_float(start_s)?;
     let end = parse_fraction_or_float(end_s)?;
     (start.is_finite() && end.is_finite() && start >= 0.0 && end >= 0.0).then_some((start, end))
@@ -1072,7 +1084,8 @@ fn scale_amount_map(
 ) -> std::collections::HashMap<String, Value> {
     let mut out = map.clone();
     let is_numeric = matches!(map.get("IsNumeric"), Some(Value::Bool(true)));
-    if !is_numeric {
+    let is_fixed = matches!(map.get("Fixed"), Some(Value::Bool(true)));
+    if !is_numeric || is_fixed {
         return out;
     }
 
@@ -2132,11 +2145,13 @@ mod tests {
                     Timer {
                         name: "prep".to_string(),
                         duration: 15.0,
+                        duration_raw: "15".to_string(),
                         unit: "minutes".to_string(),
                     },
                     Timer {
                         name: "bake".to_string(),
                         duration: 1.0,
+                        duration_raw: "1".to_string(),
                         unit: "hour".to_string(),
                     },
                 ],
@@ -2148,8 +2163,10 @@ mod tests {
                             quantity: 250.256,
                             quantity_raw: "250.256".to_string(),
                             unit: "g".to_string(),
+                            fixed: false,
                         },
                         note: String::new(),
+                        optional: false,
                     },
                     Ingredient {
                         name: "salt".to_string(),
@@ -2158,8 +2175,10 @@ mod tests {
                             quantity: 0.0,
                             quantity_raw: "".to_string(),
                             unit: "".to_string(),
+                            fixed: false,
                         },
                         note: String::new(),
+                        optional: false,
                     },
                 ],
                 cookware: vec![Cookware {
@@ -2167,6 +2186,8 @@ mod tests {
                     name: "bowl".to_string(),
                     quantity: 1.0,
                     quantity_raw: "".to_string(),
+                    note: String::new(),
+                    optional: false,
                 }],
                 comments: vec!["Stir gently".to_string()],
             }],
@@ -2178,6 +2199,8 @@ mod tests {
                 name: "bowl".to_string(),
                 quantity: 1.0,
                 quantity_raw: "".to_string(),
+                note: String::new(),
+                optional: false,
             }],
             metadata,
             frontmatter: std::collections::BTreeMap::new(),
@@ -4130,5 +4153,168 @@ Simmer @apples{4}(peeled) [- or pears -] for ~{15%minutes}.
                 "recorded oxipng args: {recorded:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_optional_and_cookware_note_default_template_rendering() {
+        let dir = TempDir::new("opt_cw_note_tpl");
+        let recipe_path = dir.0.join("Optional Note.cook");
+        fs::write(
+            &recipe_path,
+            "\
+Toss @parmesan{100%g} in #skillet{1}(cast iron).\n\
+\n\
+Top with @?parmesan{50%g}(grated), @?garnish, #?stand mixer{}, and #?pot{1}(heavy).\n",
+        )
+        .unwrap();
+
+        let cfg = Config {
+            recipe_search_root: dir.0.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+        let resources = Arc::new(RenderResources::from_config(&cfg));
+        let parsed = crate::cook::parse_file(&recipe_path.to_string_lossy(), &cfg).unwrap();
+        assert!(try_print_documentation_with_resources(&parsed, &resources));
+        let md = fs::read_to_string(&parsed.info.new_recipe_file_path).unwrap();
+
+        assert!(md.contains("- 100 g parmesan\n"), "md:\n{md}");
+        assert!(
+            md.contains("- 50 g parmesan, grated (optional)\n"),
+            "md:\n{md}"
+        );
+        assert!(md.contains("- garnish (optional)\n"), "md:\n{md}");
+        assert!(md.contains("- 1 skillet, cast iron\n"), "md:\n{md}");
+        assert!(md.contains("- stand mixer (optional)\n"), "md:\n{md}");
+        assert!(md.contains("- 1 pot, heavy (optional)"), "md:\n{md}");
+        assert!(!md.contains("parmesan, ("), "unexpected comma:\n{md}");
+        assert!(!md.contains("100 g parmesan (optional)"), "md:\n{md}");
+        assert!(!md.contains("1 skillet, cast iron (optional)"), "md:\n{md}");
+    }
+
+    #[test]
+    fn test_scale_respects_fixed_quantities() {
+        let dir = TempDir::new("scale_fixed");
+        let recipe_path = dir.0.join("Scale Fixed.cook");
+        fs::write(
+            &recipe_path,
+            "\
+---\n\
+serves: 4\n\
+---\n\
+Mix @flour{2%cups}, @salt{=1%tsp}, @pepper{=1-2%tsp}, and @garlic{=1%tsp} with @garlic{1%tsp}.\n",
+        )
+        .unwrap();
+
+        let tpl_path = dir.0.join("recipe.md.gotmpl");
+        fs::write(
+            &tpl_path,
+            "\
+2X:\n\
+{{- range scale 2 .Ingredients }}\n\
+- {{ .Amount.QuantityRaw }} {{ .Amount.Unit }} {{ .Name }}{{ if .Amount.Fixed }} [fixed]{{ end }}\n\
+{{- end }}\n\
+HALF_SERVES={{ (scale 0.5 .).Metadata.serves }}\n\
+{{- range (scale 0.5 .).Ingredients }}\n\
+* {{ .Amount.QuantityRaw }} {{ .Amount.Unit }} {{ .Name }}\n\
+{{- end }}\n",
+        )
+        .unwrap();
+
+        let cfg = Config {
+            recipe_search_root: dir.0.to_string_lossy().to_string(),
+            template_files: vec!["recipe.md.gotmpl".to_string()],
+            ..Config::default()
+        };
+        let resources = Arc::new(RenderResources::from_config(&cfg));
+        let parsed = crate::cook::parse_file(&recipe_path.to_string_lossy(), &cfg).unwrap();
+        assert!(try_print_documentation_with_resources(&parsed, &resources));
+        let md = fs::read_to_string(&parsed.info.new_recipe_file_path).unwrap();
+
+        assert!(md.contains("- 4 cups flour\n"), "md:\n{md}");
+        assert!(md.contains("- 1 tsp salt [fixed]\n"), "md:\n{md}");
+        assert!(md.contains("- 1-2 tsp pepper [fixed]\n"), "md:\n{md}");
+        assert!(md.contains("- 1 tsp garlic [fixed]\n"), "md:\n{md}");
+        assert!(md.contains("- 2 tsp garlic\n"), "md:\n{md}");
+        assert!(md.contains("HALF_SERVES=2\n"), "md:\n{md}");
+        assert!(md.contains("* 1 cups flour\n"), "md:\n{md}");
+        assert!(md.contains("* 1 tsp salt\n"), "md:\n{md}");
+        assert!(md.contains("* 1-2 tsp pepper\n"), "md:\n{md}");
+    }
+
+    #[test]
+    fn test_em_dash_range_bounds_and_timer_duration_raw() {
+        assert_eq!(parse_range_bounds("1—2"), Some((1.0, 2.0)));
+        assert_eq!(parse_range_bounds("1/2—1 1/2"), Some((0.5, 1.5)));
+
+        assert_eq!(
+            scale_fn(&[Value::Number(2.into()), Value::String("1—2".to_string())]).unwrap(),
+            Value::String("2-4".to_string())
+        );
+
+        // toGrams handles em-dash range
+        let dir = TempDir::new("em_dash_grams");
+        let weights_path = dir.0.join("weights.yaml");
+        fs::write(&weights_path, "flour: 120\n").unwrap();
+        let cfg = Config {
+            recipe_search_root: dir.0.to_string_lossy().to_string(),
+            weights_file: weights_path.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+        let resources = Arc::new(RenderResources::from_config(&cfg));
+        let _guard = RenderContextGuard::enter(resources, dir.0.join("out.md"));
+        let mut amt = HashMap::new();
+        amt.insert("IsNumeric".to_string(), Value::Bool(true));
+        amt.insert("Quantity".to_string(), Value::Number(1.0.into()));
+        amt.insert("QuantityRaw".to_string(), Value::String("1—2".to_string()));
+        amt.insert("Unit".to_string(), Value::String("cups".to_string()));
+        assert_eq!(
+            to_grams_fn(&[Value::Map(amt), Value::String("flour".to_string())]).unwrap(),
+            Value::String("120-240".to_string())
+        );
+        drop(_guard);
+
+        // sumTimers handles em-dash Duration string and DurationRaw fallback
+        let mut t1 = HashMap::new();
+        t1.insert("Duration".to_string(), Value::String("7—8".to_string()));
+        t1.insert("Unit".to_string(), Value::String("minutes".to_string()));
+        let mut s1 = HashMap::new();
+        s1.insert("Timers".to_string(), Value::Array(vec![Value::Map(t1)]));
+        assert_eq!(
+            sum_timers(&[Value::Array(vec![Value::Map(s1)])]).unwrap(),
+            Value::String("8 minutes".to_string())
+        );
+
+        let mut t2 = HashMap::new();
+        t2.insert("DurationRaw".to_string(), Value::String("5—10".to_string()));
+        t2.insert("Unit".to_string(), Value::String("minutes".to_string()));
+        let mut s2 = HashMap::new();
+        s2.insert("Timers".to_string(), Value::Array(vec![Value::Map(t2)]));
+        assert_eq!(
+            sum_timers(&[Value::Array(vec![Value::Map(s2)])]).unwrap(),
+            Value::String("10 minutes".to_string())
+        );
+
+        // Custom template renders Timer.DurationRaw
+        let recipe_path = dir.0.join("Timer Raw.cook");
+        fs::write(&recipe_path, "Bake for ~{25—30%minutes}.\n").unwrap();
+        let tpl_path = dir.0.join("recipe.md.gotmpl");
+        fs::write(
+            &tpl_path,
+            "{{ range .Steps }}{{ range .Timers }}{{ .DurationRaw }} {{ .Unit }}{{ end }}{{ end }}",
+        )
+        .unwrap();
+        let tpl_cfg = Config {
+            recipe_search_root: dir.0.to_string_lossy().to_string(),
+            template_files: vec!["recipe.md.gotmpl".to_string()],
+            ..Config::default()
+        };
+        let tpl_resources = Arc::new(RenderResources::from_config(&tpl_cfg));
+        let parsed = crate::cook::parse_file(&recipe_path.to_string_lossy(), &tpl_cfg).unwrap();
+        assert!(try_print_documentation_with_resources(
+            &parsed,
+            &tpl_resources
+        ));
+        let md = fs::read_to_string(&parsed.info.new_recipe_file_path).unwrap();
+        assert_eq!(md.trim(), "25-30 minutes");
     }
 }

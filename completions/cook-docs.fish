@@ -223,6 +223,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l merge -d 
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l no-merge -d 'disable merge mode configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l force -d 'force full overwrite of existing Markdown files even when --merge / merge is enabled'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -s h -l help -d 'Print help'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -l docs-dir -d 'Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -s C -l config -d 'path to configuration file (TOML, YAML, or JSON)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -l jobs -d 'maximum concurrent worker threads for rendering recipes' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -s i -l ignore-file -d 'filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")' -r
@@ -268,6 +269,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l ignore-rule -d 'Comma-separated nav rules to ignore (nav_broken,nav_duplicate,nav_missing,nav_unbacked)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l strict-only -d 'Comma-separated nav rules whose warnings fail health (nav_duplicate,nav_missing,nav_unbacked)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l ignore-unbacked -d 'Comma-separated glob patterns to ignore when scanning unbacked docs (merged with nav_ignore)' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l docs-dir -d 'Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -s C -l config -d 'path to configuration file (TOML, YAML, or JSON)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l jobs -d 'maximum concurrent worker threads for rendering recipes' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -s i -l ignore-file -d 'filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")' -r
@@ -307,6 +309,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l no-merge -d 'disable merge mode configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l force -d 'force full overwrite of existing Markdown files even when --merge / merge is enabled'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -s h -l help -d 'Print help'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l docs-dir -d 'Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -s C -l config -d 'path to configuration file (TOML, YAML, or JSON)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l jobs -d 'maximum concurrent worker threads for rendering recipes' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -s i -l ignore-file -d 'filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")' -r
@@ -327,6 +330,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l required-metadata -d 'comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l include-index -d 'Also prune broken index.md landing-page entries (preserved by default)'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l json -d 'Emit machine-readable JSON output'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -s d -l dry-run -d 'don\'t actually render any markdown files just print to stdout passed'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'
@@ -344,6 +348,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l no-merge -d 'disable merge mode configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l force -d 'force full overwrite of existing Markdown files even when --merge / merge is enabled'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -s h -l help -d 'Print help'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l docs-dir -d 'Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -s C -l config -d 'path to configuration file (TOML, YAML, or JSON)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l jobs -d 'maximum concurrent worker threads for rendering recipes' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -s i -l ignore-file -d 'filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")' -r
@@ -381,6 +386,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l no-merge -d 'disable merge mode configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l force -d 'force full overwrite of existing Markdown files even when --merge / merge is enabled'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -s h -l help -d 'Print help'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l docs-dir -d 'Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -s C -l config -d 'path to configuration file (TOML, YAML, or JSON)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l jobs -d 'maximum concurrent worker threads for rendering recipes' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -s i -l ignore-file -d 'filename to use as an ignore file to exclude recipe directories (default ".cookdocsignore")' -r
@@ -402,6 +408,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l prune -d 'Also prune broken local Markdown entries during sync'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l include-index -d 'Also prune broken index.md landing-page entries when pruning'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l json -d 'Emit machine-readable JSON output'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -s d -l dry-run -d 'don\'t actually render any markdown files just print to stdout passed'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l no-dry-run -d 'override dry_run = true from config/env and write markdown files'

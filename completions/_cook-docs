@@ -288,6 +288,7 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (nav)
 _arguments "${_arguments_options[@]}" : \
+'--docs-dir=[Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)]:PATH:_default' \
 '-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
@@ -350,6 +351,7 @@ _arguments "${_arguments_options[@]}" : \
 '*--ignore-rule=[Comma-separated nav rules to ignore (nav_broken,nav_duplicate,nav_missing,nav_unbacked)]:RULES:_default' \
 '*--strict-only=[Comma-separated nav rules whose warnings fail health (nav_duplicate,nav_missing,nav_unbacked)]:RULES:_default' \
 '*--ignore-unbacked=[Comma-separated glob patterns to ignore when scanning unbacked docs (merged with nav_ignore)]:GLOBS:_default' \
+'--docs-dir=[Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)]:PATH:_default' \
 '-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
@@ -403,6 +405,7 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (prune)
 _arguments "${_arguments_options[@]}" : \
+'--docs-dir=[Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)]:PATH:_default' \
 '-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
@@ -430,6 +433,7 @@ _arguments "${_arguments_options[@]}" : \
 '--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
 '--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
+'--include-index[Also prune broken index.md landing-page entries (preserved by default)]' \
 '--json[Emit machine-readable JSON output]' \
 '-d[don'\''t actually render any markdown files just print to stdout passed]' \
 '--dry-run[don'\''t actually render any markdown files just print to stdout passed]' \
@@ -454,6 +458,7 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (dedupe)
 _arguments "${_arguments_options[@]}" : \
+'--docs-dir=[Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)]:PATH:_default' \
 '-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
@@ -505,6 +510,7 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (sync)
 _arguments "${_arguments_options[@]}" : \
+'--docs-dir=[Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)]:PATH:_default' \
 '-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--config=[path to configuration file (TOML, YAML, or JSON)]: :_default' \
 '--jobs=[maximum concurrent worker threads for rendering recipes]:N:_default' \
@@ -533,6 +539,7 @@ _arguments "${_arguments_options[@]}" : \
 '--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
 '--prune[Also prune broken local Markdown entries during sync]' \
+'--include-index[Also prune broken index.md landing-page entries when pruning]' \
 '--json[Emit machine-readable JSON output]' \
 '-d[don'\''t actually render any markdown files just print to stdout passed]' \
 '--dry-run[don'\''t actually render any markdown files just print to stdout passed]' \

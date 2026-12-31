@@ -286,6 +286,7 @@ Register-ArgumentCompleter -Native -CommandName 'cook-docs' -ScriptBlock {
             break
         }
         'cook-docs;nav' {
+            [CompletionResult]::new('--docs-dir', '--docs-dir', [CompletionResultType]::ParameterName, 'Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)')
             [CompletionResult]::new('-C', '-C ', [CompletionResultType]::ParameterName, 'path to configuration file (TOML, YAML, or JSON)')
             [CompletionResult]::new('--config', '--config', [CompletionResultType]::ParameterName, 'path to configuration file (TOML, YAML, or JSON)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'maximum concurrent worker threads for rendering recipes')
@@ -344,6 +345,7 @@ Register-ArgumentCompleter -Native -CommandName 'cook-docs' -ScriptBlock {
             [CompletionResult]::new('--ignore-rule', '--ignore-rule', [CompletionResultType]::ParameterName, 'Comma-separated nav rules to ignore (nav_broken,nav_duplicate,nav_missing,nav_unbacked)')
             [CompletionResult]::new('--strict-only', '--strict-only', [CompletionResultType]::ParameterName, 'Comma-separated nav rules whose warnings fail health (nav_duplicate,nav_missing,nav_unbacked)')
             [CompletionResult]::new('--ignore-unbacked', '--ignore-unbacked', [CompletionResultType]::ParameterName, 'Comma-separated glob patterns to ignore when scanning unbacked docs (merged with nav_ignore)')
+            [CompletionResult]::new('--docs-dir', '--docs-dir', [CompletionResultType]::ParameterName, 'Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)')
             [CompletionResult]::new('-C', '-C ', [CompletionResultType]::ParameterName, 'path to configuration file (TOML, YAML, or JSON)')
             [CompletionResult]::new('--config', '--config', [CompletionResultType]::ParameterName, 'path to configuration file (TOML, YAML, or JSON)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'maximum concurrent worker threads for rendering recipes')
@@ -396,6 +398,7 @@ Register-ArgumentCompleter -Native -CommandName 'cook-docs' -ScriptBlock {
             break
         }
         'cook-docs;nav;prune' {
+            [CompletionResult]::new('--docs-dir', '--docs-dir', [CompletionResultType]::ParameterName, 'Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)')
             [CompletionResult]::new('-C', '-C ', [CompletionResultType]::ParameterName, 'path to configuration file (TOML, YAML, or JSON)')
             [CompletionResult]::new('--config', '--config', [CompletionResultType]::ParameterName, 'path to configuration file (TOML, YAML, or JSON)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'maximum concurrent worker threads for rendering recipes')
@@ -423,6 +426,7 @@ Register-ArgumentCompleter -Native -CommandName 'cook-docs' -ScriptBlock {
             [CompletionResult]::new('--required-metadata', '--required-metadata', [CompletionResultType]::ParameterName, 'comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)')
             [CompletionResult]::new('--ignored-ingredients-file', '--ignored-ingredients-file', [CompletionResultType]::ParameterName, 'optional YAML/TOML/JSON list of ingredients that should not be tagged with ''@'' (checked by doctor --check-recipes)')
             [CompletionResult]::new('--nav-file', '--nav-file', [CompletionResultType]::ParameterName, 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into')
+            [CompletionResult]::new('--include-index', '--include-index', [CompletionResultType]::ParameterName, 'Also prune broken index.md landing-page entries (preserved by default)')
             [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'Emit machine-readable JSON output')
             [CompletionResult]::new('-d', '-d', [CompletionResultType]::ParameterName, 'don''t actually render any markdown files just print to stdout passed')
             [CompletionResult]::new('--dry-run', '--dry-run', [CompletionResultType]::ParameterName, 'don''t actually render any markdown files just print to stdout passed')
@@ -446,6 +450,7 @@ Register-ArgumentCompleter -Native -CommandName 'cook-docs' -ScriptBlock {
             break
         }
         'cook-docs;nav;dedupe' {
+            [CompletionResult]::new('--docs-dir', '--docs-dir', [CompletionResultType]::ParameterName, 'Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)')
             [CompletionResult]::new('-C', '-C ', [CompletionResultType]::ParameterName, 'path to configuration file (TOML, YAML, or JSON)')
             [CompletionResult]::new('--config', '--config', [CompletionResultType]::ParameterName, 'path to configuration file (TOML, YAML, or JSON)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'maximum concurrent worker threads for rendering recipes')
@@ -496,6 +501,7 @@ Register-ArgumentCompleter -Native -CommandName 'cook-docs' -ScriptBlock {
             break
         }
         'cook-docs;nav;sync' {
+            [CompletionResult]::new('--docs-dir', '--docs-dir', [CompletionResultType]::ParameterName, 'Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)')
             [CompletionResult]::new('-C', '-C ', [CompletionResultType]::ParameterName, 'path to configuration file (TOML, YAML, or JSON)')
             [CompletionResult]::new('--config', '--config', [CompletionResultType]::ParameterName, 'path to configuration file (TOML, YAML, or JSON)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'maximum concurrent worker threads for rendering recipes')
@@ -524,6 +530,7 @@ Register-ArgumentCompleter -Native -CommandName 'cook-docs' -ScriptBlock {
             [CompletionResult]::new('--ignored-ingredients-file', '--ignored-ingredients-file', [CompletionResultType]::ParameterName, 'optional YAML/TOML/JSON list of ingredients that should not be tagged with ''@'' (checked by doctor --check-recipes)')
             [CompletionResult]::new('--nav-file', '--nav-file', [CompletionResultType]::ParameterName, 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into')
             [CompletionResult]::new('--prune', '--prune', [CompletionResultType]::ParameterName, 'Also prune broken local Markdown entries during sync')
+            [CompletionResult]::new('--include-index', '--include-index', [CompletionResultType]::ParameterName, 'Also prune broken index.md landing-page entries when pruning')
             [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'Emit machine-readable JSON output')
             [CompletionResult]::new('-d', '-d', [CompletionResultType]::ParameterName, 'don''t actually render any markdown files just print to stdout passed')
             [CompletionResult]::new('--dry-run', '--dry-run', [CompletionResultType]::ParameterName, 'don''t actually render any markdown files just print to stdout passed')

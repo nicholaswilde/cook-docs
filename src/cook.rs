@@ -416,11 +416,11 @@ fn format_cooklang_number(
     }
 }
 
-fn cooklang_quantity_to_amount(
-    qty: &cooklang::quantity::Quantity,
+fn cooklang_value_to_parts(
+    val: &cooklang::quantity::Value,
     prefer_fraction: bool,
-) -> crate::types::IngredientAmount {
-    let (is_numeric, quantity, quantity_raw) = match qty.value() {
+) -> (bool, f64, String) {
+    match val {
         cooklang::quantity::Value::Number(num) => {
             let (v, raw) = format_cooklang_number(num, prefer_fraction);
             (true, v, raw)
@@ -431,12 +431,21 @@ fn cooklang_quantity_to_amount(
             (true, s_val, format!("{s_raw}-{e_raw}"))
         }
         cooklang::quantity::Value::Text(t) => (false, 0.0, t.clone()),
-    };
+    }
+}
+
+fn cooklang_quantity_to_amount(
+    qty: &cooklang::quantity::Quantity,
+    prefer_fraction: bool,
+) -> crate::types::IngredientAmount {
+    let (is_numeric, quantity, quantity_raw) =
+        cooklang_value_to_parts(qty.value(), prefer_fraction);
     crate::types::IngredientAmount {
         is_numeric,
         quantity,
         quantity_raw,
         unit: qty.unit().unwrap_or("").to_string(),
+        fixed: is_numeric && !qty.scalable(),
     }
 }
 
@@ -524,141 +533,232 @@ fn merge_recipe_tags(
     out
 }
 
+fn push_unique_note(notes: &mut Vec<String>, raw: Option<&str>) {
+    if let Some(note) = raw {
+        let trimmed = note.trim();
+        if !trimmed.is_empty() && !notes.iter().any(|n| n.eq_ignore_ascii_case(trimmed)) {
+            notes.push(trimmed.to_string());
+        }
+    }
+}
+
+fn add_to_grouped_quantity(
+    group: &mut cooklang::quantity::GroupedQuantity,
+    qty: &cooklang::quantity::Quantity,
+    converter: &cooklang::Converter,
+) {
+    if let Some(u) = qty.unit()
+        && converter.find_unit(u).is_none()
+    {
+        let lower = u.trim().to_ascii_lowercase();
+        let trimmed = lower.trim_end_matches('.');
+        if converter.find_unit(&lower).is_some() {
+            let norm_qty = cooklang::quantity::Quantity::new(qty.value().clone(), Some(lower));
+            group.add(&norm_qty, converter);
+            return;
+        } else if trimmed != lower && converter.find_unit(trimmed).is_some() {
+            let norm_qty =
+                cooklang::quantity::Quantity::new(qty.value().clone(), Some(trimmed.to_string()));
+            group.add(&norm_qty, converter);
+            return;
+        }
+    }
+    group.add(qty, converter);
+}
+
+struct IngredientAgg {
+    name: String,
+    scalable_group: cooklang::quantity::GroupedQuantity,
+    fixed_group: cooklang::quantity::GroupedQuantity,
+    group_order: Vec<bool>,
+    had_fraction_scalable: bool,
+    had_fraction_fixed: bool,
+    notes: Vec<String>,
+}
+
 fn aggregate_ingredients(
     parsed_recipe: &cooklang::Recipe,
     converter: &cooklang::Converter,
 ) -> Vec<crate::types::Ingredient> {
-    let mut order: Vec<String> = Vec::new();
-    let mut display_names: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
-    let mut grouped: std::collections::HashMap<String, cooklang::quantity::GroupedQuantity> =
-        std::collections::HashMap::new();
-    let mut had_fraction: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut notes_by_key: std::collections::HashMap<String, Vec<String>> =
+    let mut order: Vec<(String, bool)> = Vec::new();
+    let mut entries: std::collections::HashMap<(String, bool), IngredientAgg> =
         std::collections::HashMap::new();
 
     for ing in &parsed_recipe.ingredients {
         if ing.name.trim().is_empty() {
             continue;
         }
-        let key = ing.name.trim().to_ascii_lowercase();
-        if !display_names.contains_key(&key) {
-            order.push(key.clone());
-            display_names.insert(key.clone(), ing.name.clone());
-            grouped.insert(key.clone(), cooklang::quantity::GroupedQuantity::empty());
-            notes_by_key.insert(key.clone(), Vec::new());
-        }
-        if let Some(note) = &ing.note {
-            let trimmed = note.trim();
-            if !trimmed.is_empty()
-                && let Some(list) = notes_by_key.get_mut(&key)
-                && !list.iter().any(|n| n.eq_ignore_ascii_case(trimmed))
-            {
-                list.push(trimmed.to_string());
+        let key = (
+            ing.name.trim().to_ascii_lowercase(),
+            ing.modifiers().is_optional(),
+        );
+        let agg = entries.entry(key.clone()).or_insert_with(|| {
+            order.push(key);
+            IngredientAgg {
+                name: ing.name.clone(),
+                scalable_group: cooklang::quantity::GroupedQuantity::empty(),
+                fixed_group: cooklang::quantity::GroupedQuantity::empty(),
+                group_order: Vec::new(),
+                had_fraction_scalable: false,
+                had_fraction_fixed: false,
+                notes: Vec::new(),
             }
-        }
-        if let Some(qty) = &ing.quantity
-            && let Some(group) = grouped.get_mut(&key)
-        {
-            if quantity_has_fraction(qty) {
-                had_fraction.insert(key.clone());
+        });
+        push_unique_note(&mut agg.notes, ing.note.as_deref());
+        if let Some(qty) = &ing.quantity {
+            // Classify before unit normalization/grouping because cooklang's
+            // Quantity::new and try_add reset `scalable` to false.
+            let is_fixed = !qty.value().is_text() && !qty.scalable();
+            if !agg.group_order.contains(&is_fixed) {
+                agg.group_order.push(is_fixed);
             }
-            if let Some(u) = qty.unit()
-                && converter.find_unit(u).is_none()
-            {
-                let lower = u.trim().to_ascii_lowercase();
-                let trimmed = lower.trim_end_matches('.');
-                if converter.find_unit(&lower).is_some() {
-                    let norm_qty =
-                        cooklang::quantity::Quantity::new(qty.value().clone(), Some(lower));
-                    group.add(&norm_qty, converter);
-                    continue;
-                } else if trimmed != lower && converter.find_unit(trimmed).is_some() {
-                    let norm_qty = cooklang::quantity::Quantity::new(
-                        qty.value().clone(),
-                        Some(trimmed.to_string()),
-                    );
-                    group.add(&norm_qty, converter);
-                    continue;
+            if is_fixed {
+                if quantity_has_fraction(qty) {
+                    agg.had_fraction_fixed = true;
                 }
+                add_to_grouped_quantity(&mut agg.fixed_group, qty, converter);
+            } else {
+                if quantity_has_fraction(qty) {
+                    agg.had_fraction_scalable = true;
+                }
+                add_to_grouped_quantity(&mut agg.scalable_group, qty, converter);
             }
-            group.add(qty, converter);
         }
     }
 
     let mut out = Vec::with_capacity(order.len());
     for key in order {
-        let name = display_names.remove(&key).unwrap_or_default();
-        let group = grouped.remove(&key).unwrap_or_default();
-        let note = notes_by_key.remove(&key).unwrap_or_default().join(", ");
-        let prefer_fraction = had_fraction.contains(&key);
-        if group.is_empty() {
+        let optional = key.1;
+        let Some(agg) = entries.remove(&key) else {
+            continue;
+        };
+        let note = agg.notes.join(", ");
+        if agg.scalable_group.is_empty() && agg.fixed_group.is_empty() {
             out.push(crate::types::Ingredient {
-                name,
+                name: agg.name,
                 amount: crate::types::IngredientAmount {
                     is_numeric: false,
                     quantity: 0.0,
                     quantity_raw: String::new(),
                     unit: String::new(),
+                    fixed: false,
                 },
                 note,
+                optional,
             });
-        } else {
-            for qty in group.into_vec() {
-                out.push(crate::types::Ingredient {
-                    name: name.clone(),
-                    amount: cooklang_quantity_to_amount(&qty, prefer_fraction),
-                    note: note.clone(),
-                });
+            continue;
+        }
+        let mut scalable_group = Some(agg.scalable_group);
+        let mut fixed_group = Some(agg.fixed_group);
+        for is_fixed in agg.group_order {
+            let (group, prefer_fraction) = if is_fixed {
+                (fixed_group.take(), agg.had_fraction_fixed)
+            } else {
+                (scalable_group.take(), agg.had_fraction_scalable)
+            };
+            if let Some(group) = group {
+                for qty in group.into_vec() {
+                    let mut amount = cooklang_quantity_to_amount(&qty, prefer_fraction);
+                    amount.fixed = is_fixed && amount.is_numeric;
+                    out.push(crate::types::Ingredient {
+                        name: agg.name.clone(),
+                        amount,
+                        note: note.clone(),
+                        optional,
+                    });
+                }
             }
         }
     }
     out
 }
 
+struct CookwareAgg {
+    name: String,
+    value: Option<cooklang::quantity::Value>,
+    had_fraction: bool,
+    notes: Vec<String>,
+}
+
 fn aggregate_cookware(parsed_recipe: &cooklang::Recipe) -> Vec<crate::types::Cookware> {
-    let mut order: Vec<String> = Vec::new();
-    let mut items: std::collections::HashMap<String, crate::types::Cookware> =
+    use cooklang::quantity::{TryAdd, Value};
+
+    let mut order: Vec<(String, bool)> = Vec::new();
+    let mut items: std::collections::HashMap<(String, bool), CookwareAgg> =
         std::collections::HashMap::new();
 
     for cw in &parsed_recipe.cookware {
         if cw.name.trim().is_empty() {
             continue;
         }
-        let key = cw.name.trim().to_ascii_lowercase();
-        let (is_numeric, quantity, quantity_raw) = if let Some(qty) = &cw.quantity {
-            let amt = cooklang_quantity_to_amount(qty, false);
-            (amt.is_numeric, amt.quantity, amt.quantity_raw)
-        } else {
-            (false, 1.0, String::new())
-        };
-
-        if let Some(existing) = items.get_mut(&key) {
-            if is_numeric && (!existing.is_numeric || quantity > existing.quantity) {
-                existing.is_numeric = true;
-                existing.quantity = quantity;
-                existing.quantity_raw = quantity_raw;
-            } else if !existing.is_numeric
-                && existing.quantity_raw.is_empty()
-                && !quantity_raw.is_empty()
-            {
-                existing.quantity_raw = quantity_raw;
+        let key = (
+            cw.name.trim().to_ascii_lowercase(),
+            cw.modifiers().is_optional(),
+        );
+        let agg = items.entry(key.clone()).or_insert_with(|| {
+            order.push(key);
+            CookwareAgg {
+                name: cw.name.clone(),
+                value: None,
+                had_fraction: false,
+                notes: Vec::new(),
             }
-        } else {
-            order.push(key.clone());
-            items.insert(
-                key,
-                crate::types::Cookware {
-                    is_numeric,
-                    name: cw.name.clone(),
-                    quantity,
-                    quantity_raw,
-                },
-            );
+        });
+        push_unique_note(&mut agg.notes, cw.note.as_deref());
+        if let Some(qty) = &cw.quantity {
+            if quantity_has_fraction(qty) {
+                agg.had_fraction = true;
+            }
+            let next = qty.value();
+            match (&mut agg.value, next) {
+                (None, v) => agg.value = Some(v.clone()),
+                (Some(Value::Text(_)), v @ (Value::Number(_) | Value::Range { .. })) => {
+                    agg.value = Some(v.clone());
+                }
+                (Some(Value::Text(cur)), Value::Text(new)) => {
+                    if cur.is_empty() && !new.is_empty() {
+                        *cur = new.clone();
+                    }
+                }
+                (Some(Value::Number(_) | Value::Range { .. }), Value::Text(_)) => {}
+                (Some(Value::Number(a)), Value::Number(b)) => {
+                    if b.value() > a.value() {
+                        *a = *b;
+                    }
+                }
+                (
+                    Some(cur @ Value::Range { .. }),
+                    rhs @ (Value::Range { .. } | Value::Number(_)),
+                )
+                | (Some(cur @ Value::Number(_)), rhs @ Value::Range { .. }) => {
+                    if let Ok(summed) = cur.try_add(rhs) {
+                        *cur = summed;
+                    }
+                }
+            }
         }
     }
 
-    order.into_iter().filter_map(|k| items.remove(&k)).collect()
+    order
+        .into_iter()
+        .filter_map(|key| {
+            let optional = key.1;
+            let agg = items.remove(&key)?;
+            let (is_numeric, quantity, quantity_raw) = if let Some(val) = &agg.value {
+                cooklang_value_to_parts(val, agg.had_fraction)
+            } else {
+                (false, 1.0, String::new())
+            };
+            Some(crate::types::Cookware {
+                is_numeric,
+                name: agg.name,
+                quantity,
+                quantity_raw,
+                note: agg.notes.join(", "),
+                optional,
+            })
+        })
+        .collect()
 }
 
 fn is_inside_markdown_link(prefix: &str) -> bool {
@@ -903,6 +1003,38 @@ fn extract_step_comments(raw: &str) -> Vec<Vec<String>> {
     result
 }
 
+fn format_note_run_text(run: &cooklang::model::TextRun) -> String {
+    match (run.strong, run.emphasis) {
+        (true, true) => format!("***{}***", run.value),
+        (true, false) => format!("**{}**", run.value),
+        (false, true) => format!("*{}*", run.value),
+        (false, false) => run.value.clone(),
+    }
+}
+
+fn render_note_to_markdown(note: &cooklang::model::Note) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    while i < note.items.len() {
+        if let Some(dest) = note.items[i].link.as_deref() {
+            let mut label = String::new();
+            while i < note.items.len() && note.items[i].link.as_deref() == Some(dest) {
+                label.push_str(&format_note_run_text(&note.items[i]));
+                i += 1;
+            }
+            if dest.contains(' ') {
+                out.push_str(&format!("[{label}](<{dest}>)"));
+            } else {
+                out.push_str(&format!("[{label}]({dest})"));
+            }
+        } else {
+            out.push_str(&format_note_run_text(&note.items[i]));
+            i += 1;
+        }
+    }
+    out
+}
+
 fn parse_sections_and_steps(
     parsed_recipe: &cooklang::Recipe,
     content: &str,
@@ -926,8 +1058,9 @@ fn parse_sections_and_steps(
         let mut sec_notes = Vec::new();
         for item in &section.content {
             match item {
-                cooklang::model::Content::Text(text) => {
-                    let trimmed = text.trim();
+                cooklang::model::Content::Text(note) => {
+                    let rendered = render_note_to_markdown(note);
+                    let trimmed = rendered.trim();
                     if !trimmed.is_empty() {
                         sec_notes.push(trimmed.to_string());
                         notes.push(trimmed.to_string());
@@ -961,34 +1094,29 @@ fn parse_sections_and_steps(
                                         directions.push_str(display_name.as_ref());
                                     }
 
-                                    let (is_numeric, quantity, quantity_raw, unit) =
-                                        if let Some(qty) = &ing.quantity {
-                                            let amt = cooklang_quantity_to_amount(qty, false);
-                                            (
-                                                amt.is_numeric,
-                                                amt.quantity,
-                                                amt.quantity_raw,
-                                                amt.unit,
-                                            )
-                                        } else {
-                                            (false, 0.0, String::new(), String::new())
-                                        };
+                                    let amount = if let Some(qty) = &ing.quantity {
+                                        cooklang_quantity_to_amount(qty, false)
+                                    } else {
+                                        crate::types::IngredientAmount {
+                                            is_numeric: false,
+                                            quantity: 0.0,
+                                            quantity_raw: String::new(),
+                                            unit: String::new(),
+                                            fixed: false,
+                                        }
+                                    };
 
                                     ingredients.push(crate::types::Ingredient {
                                         name: ing.name.clone(),
-                                        amount: crate::types::IngredientAmount {
-                                            is_numeric,
-                                            quantity,
-                                            quantity_raw,
-                                            unit,
-                                        },
+                                        amount,
                                         note: ing.note.clone().unwrap_or_default(),
+                                        optional: ing.modifiers().is_optional(),
                                     });
                                 }
                             }
                             cooklang::model::Item::Cookware { index } => {
                                 if let Some(cw) = parsed_recipe.cookware.get(*index) {
-                                    directions.push_str(&cw.name);
+                                    directions.push_str(cw.display_name());
 
                                     let (is_numeric, quantity, quantity_raw) =
                                         if let Some(qty) = &cw.quantity {
@@ -1003,13 +1131,17 @@ fn parse_sections_and_steps(
                                         name: cw.name.clone(),
                                         quantity,
                                         quantity_raw,
+                                        note: cw.note.clone().unwrap_or_default(),
+                                        optional: cw.modifiers().is_optional(),
                                     });
                                 }
                             }
                             cooklang::model::Item::Timer { index } => {
                                 if let Some(t) = parsed_recipe.timers.get(*index) {
                                     let name = t.name.clone().unwrap_or_default();
-                                    let (duration, unit) = if let Some(qty) = &t.quantity {
+                                    let (duration, duration_raw, unit) = if let Some(qty) =
+                                        &t.quantity
+                                    {
                                         let amt = cooklang_quantity_to_amount(qty, true);
                                         if amt.unit.is_empty() {
                                             directions.push_str(&amt.quantity_raw);
@@ -1030,17 +1162,18 @@ fn parse_sections_and_steps(
                                             }
                                             _ => amt.quantity,
                                         };
-                                        (duration, amt.unit)
+                                        (duration, amt.quantity_raw, amt.unit)
                                     } else {
                                         if !name.is_empty() {
                                             directions.push_str(&name);
                                         }
-                                        (0.0, String::new())
+                                        (0.0, String::new(), String::new())
                                     };
 
                                     timers.push(crate::types::Timer {
                                         name,
                                         duration,
+                                        duration_raw,
                                         unit,
                                     });
                                 }
@@ -1845,5 +1978,320 @@ Fold @butter{1/2%cup}(softened) with @onion{1}(diced) [- optional shallots -].
         };
         assert_eq!(resolve_image_slug("My Pie.png", &cfg_exempt), "my-pie.png");
         assert_eq!(resolve_image_slug("My Pie.jpg", &cfg_exempt), "my-pie.webp");
+    }
+
+    #[test]
+    fn test_cooklang_024_notes_bom_ranges_and_modifiers() {
+        let dir = TempDir::new("cooklang_024");
+        let recipe_path = dir.0.join("Modern.cook");
+        let content = "\u{feff}---\ntitle: Modern\n---\n\n\
+> Plain note.\n\n\
+> Use *italic*, **bold**, ***both***, [link](https://example.com), [**bold** link](https://example.com), and [Spinach pie](<./Spinach pie.cook>).\n\n\
+Add @?flour{1–2%cup} and @salt{=1%tsp} in #?skillet{1-2}.\n";
+        fs::write(&recipe_path, content).unwrap();
+
+        let validation = validate_recipe_file(&recipe_path.to_string_lossy()).unwrap();
+        assert!(
+            validation.errors.is_empty(),
+            "errors: {:?}",
+            validation.errors
+        );
+
+        let parsed = parse_file(&recipe_path.to_string_lossy(), &default_config()).unwrap();
+        assert_eq!(
+            parsed.notes,
+            vec![
+                "Plain note.",
+                "Use *italic*, **bold**, ***both***, [link](https://example.com), [**bold** link](https://example.com), and [Spinach pie](<./Spinach pie.cook>).",
+            ]
+        );
+        assert_eq!(parsed.ingredients.len(), 2);
+        assert_eq!(parsed.cookware.len(), 1);
+    }
+
+    #[test]
+    fn test_optional_ingredients_and_cookware() {
+        let dir = TempDir::new("optional_components");
+        let recipe_path = dir.0.join("Optional.cook");
+        fs::write(
+            &recipe_path,
+            "\
+Toss with @parmesan{100%g} in #skillet{1}.\n\
+\n\
+Top with @?parmesan{50%g}(grated), @?parmesan{25%g}, and @?garnish using #?skillet{1}(cast iron) and #?stand mixer{}.\n",
+        )
+        .unwrap();
+
+        let validation = validate_recipe_file(&recipe_path.to_string_lossy()).unwrap();
+        assert!(
+            validation.errors.is_empty(),
+            "errors: {:?}",
+            validation.errors
+        );
+        let parsed = parse_file(&recipe_path.to_string_lossy(), &default_config()).unwrap();
+
+        // Per-step flags
+        assert!(!parsed.steps[0].ingredients[0].optional);
+        assert!(!parsed.steps[0].cookware[0].optional);
+        assert!(parsed.steps[1].ingredients[0].optional);
+        assert!(parsed.steps[1].ingredients[1].optional);
+        assert!(parsed.steps[1].ingredients[2].optional);
+        assert!(parsed.steps[1].cookware[0].optional);
+        assert!(parsed.steps[1].cookware[1].optional);
+
+        // Aggregated ingredients stay separated by (name, optional)
+        let req_parmesan = parsed
+            .ingredients
+            .iter()
+            .find(|i| i.name == "parmesan" && !i.optional)
+            .unwrap();
+        assert!((req_parmesan.amount.quantity - 100.0).abs() < 1e-6);
+        assert_eq!(req_parmesan.amount.unit, "g");
+        assert!(req_parmesan.note.is_empty());
+
+        let opt_parmesan = parsed
+            .ingredients
+            .iter()
+            .find(|i| i.name == "parmesan" && i.optional)
+            .unwrap();
+        assert!((opt_parmesan.amount.quantity - 75.0).abs() < 1e-6);
+        assert_eq!(opt_parmesan.amount.unit, "g");
+        assert_eq!(opt_parmesan.note, "grated");
+
+        let garnish = parsed
+            .ingredients
+            .iter()
+            .find(|i| i.name == "garnish")
+            .unwrap();
+        assert!(garnish.optional);
+
+        // Aggregated cookware stays separated by (name, optional)
+        let req_skillet = parsed
+            .cookware
+            .iter()
+            .find(|c| c.name == "skillet" && !c.optional)
+            .unwrap();
+        assert_eq!(req_skillet.quantity, 1.0);
+        assert!(req_skillet.note.is_empty());
+
+        let opt_skillet = parsed
+            .cookware
+            .iter()
+            .find(|c| c.name == "skillet" && c.optional)
+            .unwrap();
+        assert_eq!(opt_skillet.quantity, 1.0);
+        assert_eq!(opt_skillet.note, "cast iron");
+
+        let mixer = parsed
+            .cookware
+            .iter()
+            .find(|c| c.name == "stand mixer")
+            .unwrap();
+        assert!(mixer.optional);
+    }
+
+    #[test]
+    fn test_fixed_quantities_in_steps_and_aggregation() {
+        let dir = TempDir::new("fixed_quantities");
+        let recipe_path = dir.0.join("Fixed.cook");
+        fs::write(
+            &recipe_path,
+            "\
+Mix @salt{=1%tsp}, @pepper{=1-2%tsp}, @flour{2%cups}, @cinnamon{1%Tbsp}, @garlic{=1%tsp}, @oil{=1%Tbsp}, and @herb{to taste}.\n\
+\n\
+Finish with @flour{1/2%cup}, @cinnamon{3%tsp}, @garlic{1%tsp}, and @oil{=3%tsp}.\n",
+        )
+        .unwrap();
+
+        let validation = validate_recipe_file(&recipe_path.to_string_lossy()).unwrap();
+        assert!(
+            validation.errors.is_empty(),
+            "errors: {:?}",
+            validation.errors
+        );
+        let parsed = parse_file(&recipe_path.to_string_lossy(), &default_config()).unwrap();
+
+        // Per-step fixed flags
+        let s0 = &parsed.steps[0].ingredients;
+        assert!(s0[0].amount.fixed, "salt =1%tsp should be fixed");
+        assert!(s0[1].amount.fixed, "pepper =1-2%tsp should be fixed");
+        assert!(!s0[2].amount.fixed, "flour 2%cups should be scalable");
+        assert!(!s0[3].amount.fixed, "cinnamon 1%Tbsp should be scalable");
+        assert!(s0[4].amount.fixed, "garlic =1%tsp should be fixed");
+        assert!(s0[5].amount.fixed, "oil =1%Tbsp should be fixed");
+        assert!(!s0[6].amount.is_numeric);
+        assert!(
+            !s0[6].amount.fixed,
+            "text quantity must not be marked fixed"
+        );
+
+        // Aggregated scalable ingredients remain scalable after grouping/unit-normalization
+        let flour = parsed
+            .ingredients
+            .iter()
+            .find(|i| i.name == "flour")
+            .unwrap();
+        assert_eq!(flour.amount.quantity_raw, "2 1/2");
+        assert!(!flour.amount.fixed);
+
+        let cinnamon = parsed
+            .ingredients
+            .iter()
+            .find(|i| i.name == "cinnamon")
+            .unwrap();
+        assert_eq!(cinnamon.amount.quantity_raw, "2");
+        assert_eq!(cinnamon.amount.unit, "tbsp");
+        assert!(!cinnamon.amount.fixed);
+
+        // Aggregated fixed ingredients stay fixed
+        let salt = parsed
+            .ingredients
+            .iter()
+            .find(|i| i.name == "salt")
+            .unwrap();
+        assert_eq!(salt.amount.quantity_raw, "1");
+        assert!(salt.amount.fixed);
+
+        let pepper = parsed
+            .ingredients
+            .iter()
+            .find(|i| i.name == "pepper")
+            .unwrap();
+        assert_eq!(pepper.amount.quantity_raw, "1-2");
+        assert!(pepper.amount.fixed);
+
+        let oil = parsed.ingredients.iter().find(|i| i.name == "oil").unwrap();
+        assert_eq!(oil.amount.quantity_raw, "2");
+        assert_eq!(oil.amount.unit, "tbsp");
+        assert!(oil.amount.fixed);
+
+        // Mixed fixed + scalable stay separate
+        let garlic_items: Vec<_> = parsed
+            .ingredients
+            .iter()
+            .filter(|i| i.name == "garlic")
+            .collect();
+        assert_eq!(garlic_items.len(), 2);
+        assert!(garlic_items.iter().any(|i| i.amount.fixed));
+        assert!(garlic_items.iter().any(|i| !i.amount.fixed));
+
+        let herb = parsed
+            .ingredients
+            .iter()
+            .find(|i| i.name == "herb")
+            .unwrap();
+        assert!(!herb.amount.is_numeric);
+        assert!(!herb.amount.fixed);
+    }
+
+    #[test]
+    fn test_timer_duration_raw_and_em_dash_and_cookware_ranges() {
+        let dir = TempDir::new("timer_ranges_cw");
+        let recipe_path = dir.0.join("Ranges.cook");
+        fs::write(
+            &recipe_path,
+            "\
+Bake @garlic{2—3%cloves} in #ramekins{4-6}, #sheet pan{2}, and #mixing bowl{1} for ~{25-30%minutes}, ~{5—10%minutes}, ~{1/2%hour}, and ~{15%seconds}.\n\
+\n\
+Serve in #ramekins{2-3}, #sheet pan{1—2}, and #mixing bowl{2}.\n",
+        )
+        .unwrap();
+
+        let parsed = parse_file(&recipe_path.to_string_lossy(), &default_config()).unwrap();
+
+        // Timers preserve Duration (upper bound) and expose DurationRaw
+        let timers = &parsed.steps[0].timers;
+        assert_eq!(timers.len(), 4);
+        assert_eq!(timers[0].duration, 30.0);
+        assert_eq!(timers[0].duration_raw, "25-30");
+        assert_eq!(timers[1].duration, 10.0);
+        assert_eq!(timers[1].duration_raw, "5-10");
+        assert!((timers[2].duration - 0.5).abs() < 1e-6);
+        assert_eq!(timers[2].duration_raw, "1/2");
+        assert_eq!(timers[3].duration, 15.0);
+        assert_eq!(timers[3].duration_raw, "15");
+
+        // Em-dash ingredient range
+        let garlic = parsed
+            .ingredients
+            .iter()
+            .find(|i| i.name == "garlic")
+            .unwrap();
+        assert!(garlic.amount.is_numeric);
+        assert_eq!(garlic.amount.quantity, 2.0);
+        assert_eq!(garlic.amount.quantity_raw, "2-3");
+
+        // Cookware range aggregation (Proposal 0011)
+        let ramekins = parsed
+            .cookware
+            .iter()
+            .find(|c| c.name == "ramekins")
+            .unwrap();
+        assert_eq!(ramekins.quantity, 6.0);
+        assert_eq!(ramekins.quantity_raw, "6-9");
+
+        let sheet = parsed
+            .cookware
+            .iter()
+            .find(|c| c.name == "sheet pan")
+            .unwrap();
+        assert_eq!(sheet.quantity, 3.0);
+        assert_eq!(sheet.quantity_raw, "3-4");
+
+        // Scalar cookware retains max dedup
+        let bowl = parsed
+            .cookware
+            .iter()
+            .find(|c| c.name == "mixing bowl")
+            .unwrap();
+        assert_eq!(bowl.quantity, 2.0);
+        assert_eq!(bowl.quantity_raw, "2");
+    }
+
+    #[test]
+    fn test_cookware_note_and_display_name_alias() {
+        let dir = TempDir::new("cookware_note_alias");
+        let recipe_path = dir.0.join("Alias.cook");
+        fs::write(
+            &recipe_path,
+            "Sear in #skillet|pan{1}(cast iron) and finish in #skillet{1}(preheated) with #skillet{1}(Cast Iron) and #?Dutch oven|pot{}(heavy-bottomed).\n",
+        )
+        .unwrap();
+
+        let validation = validate_recipe_file(&recipe_path.to_string_lossy()).unwrap();
+        assert!(
+            validation.errors.is_empty(),
+            "errors: {:?}",
+            validation.errors
+        );
+        let parsed = parse_file(&recipe_path.to_string_lossy(), &default_config()).unwrap();
+
+        // Step directions use display_name() alias
+        let dir_text = &parsed.steps[0].directions;
+        assert!(dir_text.contains("Sear in pan"), "directions: {dir_text}");
+        assert!(dir_text.contains("and pot"), "directions: {dir_text}");
+
+        // Names stay canonical
+        assert_eq!(parsed.steps[0].cookware[0].name, "skillet");
+        assert_eq!(parsed.steps[0].cookware[0].note, "cast iron");
+        assert_eq!(parsed.steps[0].cookware[1].note, "preheated");
+        assert_eq!(parsed.steps[0].cookware[3].name, "Dutch oven");
+        assert_eq!(parsed.steps[0].cookware[3].note, "heavy-bottomed");
+        assert!(parsed.steps[0].cookware[3].optional);
+
+        // Aggregated notes deduplicated case-insensitively and joined
+        let skillet = parsed
+            .cookware
+            .iter()
+            .find(|c| c.name == "skillet" && !c.optional)
+            .unwrap();
+        assert_eq!(skillet.note, "cast iron, preheated");
+
+        let dutch = parsed
+            .cookware
+            .iter()
+            .find(|c| c.name == "Dutch oven" && c.optional)
+            .unwrap();
+        assert_eq!(dutch.note, "heavy-bottomed");
     }
 }

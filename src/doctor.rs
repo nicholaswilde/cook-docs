@@ -701,19 +701,22 @@ fn check_nav_entries(
     }
 
     let nav_path = PathBuf::from(config.nav_file.trim());
+    let output_dir_override =
+        (!config.output_dir.trim().is_empty()).then(|| Path::new(config.output_dir.trim()));
     let docs_dir_hint = crate::nav::read_nav_docs_dir(&nav_path);
     let expected = crate::nav::expected_nav_entries(recipes, config, &nav_path);
     let scan_dir = include_unbacked_docs.then(|| {
-        if !config.output_dir.trim().is_empty() {
-            PathBuf::from(config.output_dir.trim())
-        } else {
-            crate::nav::resolve_nav_docs_root(&nav_path, docs_dir_hint.as_deref())
-        }
+        crate::nav::resolve_nav_docs_root_with_override(
+            &nav_path,
+            docs_dir_hint.as_deref(),
+            output_dir_override,
+        )
     });
 
-    let audit = match crate::nav::audit_nav_file_with_ignore(
+    let audit = match crate::nav::audit_nav_file_with_root(
         &nav_path,
         &expected,
+        output_dir_override,
         scan_dir.as_deref(),
         &config.nav_ignore,
     ) {
@@ -2660,6 +2663,7 @@ nav = [
         fs::write(cook.join("breads/Sourdough.cook"), "Mix @flour{500%g}.\n").unwrap();
         fs::write(cook.join("breads/Missing.cook"), "Mix @water{300%g}.\n").unwrap();
         fs::write(docs.join("breads/sourdough.md"), "# Sourdough\n").unwrap();
+        fs::write(docs.join("breads/missing.md"), "# Missing\n").unwrap();
         fs::write(docs.join("README.md"), "# Readme\n").unwrap();
         fs::write(docs.join("notes/wip.md"), "# WIP\n").unwrap();
 
@@ -2739,6 +2743,70 @@ nav = [
                     && c.message.contains("Nav integrity valid:")
             }),
             "expected [OK] nav summary check with nav_ignore: {rep_unbacked:#?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_issues_147_148_doctor_nav_uncompiled_and_output_dir_override() {
+        let dir = std::env::temp_dir().join(format!(
+            "cook_docs_doctor_147_148_{}_{}",
+            std::process::id(),
+            PROBE_COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+
+        let project = dir.join("project");
+        let external = dir.join("external");
+        let cook = project.join("cook");
+        let docs = project.join("docs");
+        fs::create_dir_all(cook.join("breads")).unwrap();
+        fs::create_dir_all(docs.join("breads")).unwrap();
+        fs::create_dir_all(&external).unwrap();
+
+        fs::write(cook.join("breads/Sourdough.cook"), "Mix @flour{500%g}.\n").unwrap();
+        fs::write(cook.join("breads/Uncompiled.cook"), "Mix @water{300%g}.\n").unwrap();
+        fs::write(docs.join("breads/sourdough.md"), "# Sourdough\n").unwrap();
+
+        let nav_path = external.join("zensical.toml");
+        fs::write(
+            &nav_path,
+            r#"[project]
+docs_dir = "docs"
+nav = [
+  { Breads = [
+    { Sourdough = "breads/sourdough.md" },
+  ] },
+]
+"#,
+        )
+        .unwrap();
+
+        let cfg = Config {
+            recipe_search_root: cook.to_string_lossy().to_string(),
+            output_dir: docs.to_string_lossy().to_string(),
+            nav_file: nav_path.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+
+        let rep = run_doctor_with_options(
+            None,
+            &Ok(cfg),
+            DoctorOptions {
+                only: vec![RecipeCheckKind::Nav],
+                strict: true,
+                ..DoctorOptions::default()
+            },
+        );
+        assert!(rep.healthy, "report: {rep:#?}");
+        assert!(
+            rep.checks.iter().any(|c| {
+                c.category == "nav"
+                    && c.severity == CheckSeverity::Ok
+                    && c.message.contains("Nav integrity valid:")
+            }),
+            "expected [OK] Nav integrity valid: {rep:#?}"
         );
 
         let _ = fs::remove_dir_all(&dir);

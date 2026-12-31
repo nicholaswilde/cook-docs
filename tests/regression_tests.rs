@@ -3514,6 +3514,7 @@ fn regression_wave5_nav_audit_prune_move_and_doctor_filters() {
     fs::create_dir_all(docs_dir.join("breads")).unwrap();
     fs::create_dir_all(docs_dir.join("pastries")).unwrap();
     fs::write(docs_dir.join("index.md"), "# Home\n").unwrap();
+    fs::write(docs_dir.join("pastries/brioche.md"), "# Brioche\n").unwrap();
 
     // Legacy `>>` warning + unmapped emoji
     fs::write(
@@ -4320,6 +4321,7 @@ fn regression_wave2_nav_audit_filters_doctor_ok_and_no_convert_images() {
     fs::write(cook.join("breads/Sourdough.cook"), "Mix @flour{500%g}.\n").unwrap();
     fs::write(cook.join("breads/Missing.cook"), "Mix @water{300%g}.\n").unwrap();
     fs::write(docs.join("breads/sourdough.md"), "# Sourdough\n").unwrap();
+    fs::write(docs.join("breads/missing.md"), "# Missing\n").unwrap();
     fs::write(docs.join("README.md"), "# Docs\n").unwrap();
     fs::write(docs.join("notes/unlinked.md"), "# Note\n").unwrap();
 
@@ -4581,5 +4583,590 @@ ingredients = { \"🦐\" = [\"vegetarian terasi\"] }
     assert!(
         md.contains("Fry [Vegetarian Terasi](../sauces/vegetarian-terasi.md)."),
         "md:\n{md}"
+    );
+}
+
+#[test]
+fn regression_issues_147_148_149_nav_bugfixes() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+
+    let dir = TempDir::new("issues_147_148_149_cli");
+    let project = dir.path().join("project");
+    let external = dir.path().join("external");
+    let cook = project.join("cook");
+    let docs = project.join("docs");
+    fs::create_dir_all(cook.join("breads")).unwrap();
+    fs::create_dir_all(cook.join("ingredients/pastry-dough")).unwrap();
+    fs::create_dir_all(docs.join("breads")).unwrap();
+    fs::create_dir_all(docs.join("ingredients/pastry-dough")).unwrap();
+    fs::create_dir_all(&external).unwrap();
+
+    fs::write(cook.join("breads/Bagels.cook"), "Mix @flour{500%g}.\n").unwrap();
+    fs::write(cook.join("breads/Sourdough.cook"), "Mix @flour{500%g}.\n").unwrap();
+    fs::write(cook.join("breads/Uncompiled.cook"), "Mix @water{300%g}.\n").unwrap();
+    fs::write(docs.join("breads/bagels.md"), "# Bagels\n").unwrap();
+    fs::write(docs.join("breads/sourdough.md"), "# Sourdough\n").unwrap();
+    fs::write(
+        docs.join("ingredients/pastry-dough/puff-pastry.md"),
+        "# Puff Pastry\n",
+    )
+    .unwrap();
+    fs::write(
+        docs.join("ingredients/pastry-dough/handmade-puff-pastry-rough-puff-method.md"),
+        "# Handmade Puff Pastry\n",
+    )
+    .unwrap();
+    fs::write(
+        docs.join("ingredients/pastry-dough/pâte-à-choux.md"),
+        "# Pâte à Choux\n",
+    )
+    .unwrap();
+
+    let nav_src = r#"[project]
+docs_dir = "docs"
+
+[[project.nav]]
+Ingredients = [
+  { "Pastry Dough" = [
+    { "Puff Pastry" = "ingredients/pastry-dough/puff-pastry.md" },
+    { "Handmade Puff Pastry (Rough Puff Method)" = "ingredients/pastry-dough/handmade-puff-pastry-rough-puff-method.md" },
+    { "Pâte à Choux" = "ingredients/pastry-dough/pâte-à-choux.md" },
+  ] },
+]
+
+[[project.nav]]
+Breads = [
+  { "Bagels" = "breads/bagels.md" },
+]
+"#;
+    let project_nav = project.join("zensical.toml");
+    let external_nav = external.join("zensical.toml");
+    fs::write(&project_nav, nav_src).unwrap();
+    fs::write(&external_nav, nav_src).unwrap();
+
+    let cook_str = cook.to_string_lossy().to_string();
+    let docs_str = docs.to_string_lossy().to_string();
+    let proj_nav_str = project_nav.to_string_lossy().to_string();
+    let ext_nav_str = external_nav.to_string_lossy().to_string();
+
+    // #149: --dry-run and real nav sync report identical changes and keep Pastry Dough untouched
+    let dry_sync = run_cli(
+        bin,
+        Some(&project),
+        &[
+            "--dry-run",
+            "-c",
+            &cook_str,
+            "-o",
+            &docs_str,
+            "--nav-file",
+            &proj_nav_str,
+            "nav",
+            "sync",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        dry_sync.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&dry_sync.stderr)
+    );
+    let dry_json: serde_json::Value = serde_json::from_slice(&dry_sync.stdout).unwrap();
+    assert_eq!(
+        dry_json["changes"].as_array().unwrap().len(),
+        1,
+        "{dry_json}"
+    );
+    assert_eq!(dry_json["changes"][0]["section"], "Breads");
+    assert_eq!(fs::read_to_string(&project_nav).unwrap(), nav_src);
+
+    let real_sync = run_cli(
+        bin,
+        Some(&project),
+        &[
+            "-c",
+            &cook_str,
+            "-o",
+            &docs_str,
+            "--nav-file",
+            &proj_nav_str,
+            "nav",
+            "sync",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        real_sync.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&real_sync.stderr)
+    );
+    let real_json: serde_json::Value = serde_json::from_slice(&real_sync.stdout).unwrap();
+    assert_eq!(real_json["changes"], dry_json["changes"]);
+    let synced_content = fs::read_to_string(&project_nav).unwrap();
+    assert!(
+        synced_content.find("\"Puff Pastry\"").unwrap()
+            < synced_content.find("\"Handmade Puff Pastry").unwrap()
+            && synced_content.find("\"Handmade Puff Pastry").unwrap()
+                < synced_content.find("\"Pâte à Choux\"").unwrap(),
+        "untouched section should keep order:\n{synced_content}"
+    );
+
+    // #147: nav audit --strict and doctor --only nav --strict converge with Uncompiled.cook present
+    let audit_after = run_cli(
+        bin,
+        Some(&project),
+        &[
+            "-c",
+            &cook_str,
+            "-o",
+            &docs_str,
+            "--nav-file",
+            &proj_nav_str,
+            "nav",
+            "audit",
+            "--strict",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        audit_after.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&audit_after.stdout),
+        String::from_utf8_lossy(&audit_after.stderr)
+    );
+    let audit_json: serde_json::Value = serde_json::from_slice(&audit_after.stdout).unwrap();
+    assert_eq!(audit_json["healthy"], true, "{audit_json}");
+    assert_eq!(audit_json["missing_entries"], serde_json::json!([]));
+
+    let doc_after = run_cli(
+        bin,
+        Some(&project),
+        &[
+            "-c",
+            &cook_str,
+            "-o",
+            &docs_str,
+            "--nav-file",
+            &proj_nav_str,
+            "doctor",
+            "--only",
+            "nav",
+            "--strict",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        doc_after.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&doc_after.stdout),
+        String::from_utf8_lossy(&doc_after.stderr)
+    );
+
+    // #148: external nav file with explicit -o reports 0 broken and preserves entries under nav sync --prune
+    let ext_audit = run_cli(
+        bin,
+        Some(&project),
+        &[
+            "-c",
+            &cook_str,
+            "-o",
+            &docs_str,
+            "--nav-file",
+            &ext_nav_str,
+            "nav",
+            "audit",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        ext_audit.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&ext_audit.stdout),
+        String::from_utf8_lossy(&ext_audit.stderr)
+    );
+    let ext_audit_json: serde_json::Value = serde_json::from_slice(&ext_audit.stdout).unwrap();
+    assert_eq!(ext_audit_json["broken_entries"], serde_json::json!([]));
+
+    let ext_prune_sync = run_cli(
+        bin,
+        Some(&project),
+        &[
+            "-c",
+            &cook_str,
+            "-o",
+            &docs_str,
+            "--nav-file",
+            &ext_nav_str,
+            "nav",
+            "sync",
+            "--prune",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        ext_prune_sync.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&ext_prune_sync.stderr)
+    );
+    let ext_after = fs::read_to_string(&external_nav).unwrap();
+    assert!(ext_after.contains("breads/bagels.md"), "{ext_after}");
+    assert!(ext_after.contains("breads/sourdough.md"), "{ext_after}");
+    assert!(
+        ext_after.contains("ingredients/pastry-dough/puff-pastry.md"),
+        "{ext_after}"
+    );
+
+    // #149: adding a recipe into Pastry Dough sorts with diacritic folding
+    fs::write(
+        cook.join("ingredients/pastry-dough/Pat-in-the-Pan.cook"),
+        "Mix @flour{200%g}.\n",
+    )
+    .unwrap();
+    fs::write(
+        docs.join("ingredients/pastry-dough/pat-in-the-pan.md"),
+        "# Pat-in-the-Pan\n",
+    )
+    .unwrap();
+    let pastry_sync = run_cli(
+        bin,
+        Some(&project),
+        &[
+            "-c",
+            &cook_str,
+            "-o",
+            &docs_str,
+            "--nav-file",
+            &proj_nav_str,
+            "nav",
+            "sync",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        pastry_sync.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&pastry_sync.stderr)
+    );
+    let pastry_after = fs::read_to_string(&project_nav).unwrap();
+    let idx_pat = pastry_after.find("\"Pat-in-the-Pan\"").unwrap();
+    let idx_choux = pastry_after.find("\"Pâte à Choux\"").unwrap();
+    let idx_puff = pastry_after.find("\"Puff Pastry\"").unwrap();
+    assert!(
+        idx_pat < idx_choux && idx_choux < idx_puff,
+        "pastry_after:\n{pastry_after}"
+    );
+}
+
+#[test]
+fn regression_wave1_nav_docs_dir_and_root_prune() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+
+    let dir = TempDir::new("wave1_nav_docs_dir_prune");
+    let project = dir.path().join("project");
+    let external = dir.path().join("external");
+    let cook = project.join("cook");
+    let docs = project.join("docs");
+    fs::create_dir_all(cook.join("breads")).unwrap();
+    fs::create_dir_all(docs.join("breads")).unwrap();
+    fs::create_dir_all(&external).unwrap();
+
+    fs::write(cook.join("breads/Sourdough.cook"), "Mix @flour{500%g}.\n").unwrap();
+    fs::write(docs.join("breads/sourdough.md"), "# Sourdough\n").unwrap();
+
+    let nav_path = external.join("zensical.toml");
+    let nav_src = r#"[project]
+docs_dir = "docs"
+
+[[project.nav]]
+Home = "index.md"
+
+[[project.nav]]
+About = "about.md"
+
+[[project.nav]]
+Breads = [
+  { "Sourdough" = "breads/sourdough.md" },
+]
+"#;
+    fs::write(&nav_path, nav_src).unwrap();
+
+    let cook_str = cook.to_string_lossy().to_string();
+    let docs_str = docs.to_string_lossy().to_string();
+    let nav_str = nav_path.to_string_lossy().to_string();
+    let wrong_out = dir.path().join("nonexistent-out");
+    let wrong_out_str = wrong_out.to_string_lossy().to_string();
+
+    // #150: --docs-dir overrides both -o and nav_file's docs_dir across audit/dedupe/sync/prune
+    let audit = run_cli(
+        bin,
+        Some(&project),
+        &[
+            "-c",
+            &cook_str,
+            "-o",
+            &wrong_out_str,
+            "--nav-file",
+            &nav_str,
+            "nav",
+            "--docs-dir",
+            &docs_str,
+            "audit",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        !audit.status.success(),
+        "expected broken Home/About to fail audit"
+    );
+    let audit_json: serde_json::Value = serde_json::from_slice(&audit.stdout).unwrap();
+    let broken_paths: Vec<&str> = audit_json["broken_entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["rel_path"].as_str().unwrap())
+        .collect();
+    assert_eq!(broken_paths, vec!["index.md", "about.md"], "{audit_json}");
+
+    // Dedupe accepts --docs-dir without failing
+    let dedupe = run_cli(
+        bin,
+        Some(&project),
+        &[
+            "-c",
+            &cook_str,
+            "-o",
+            &wrong_out_str,
+            "--nav-file",
+            &nav_str,
+            "nav",
+            "dedupe",
+            "--docs-dir",
+            &docs_str,
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        dedupe.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&dedupe.stderr)
+    );
+
+    // #151: default nav prune removes broken root about.md, preserves index.md with explanation
+    let prune_default = run_cli(
+        bin,
+        Some(&project),
+        &[
+            "-c",
+            &cook_str,
+            "-o",
+            &wrong_out_str,
+            "--nav-file",
+            &nav_str,
+            "nav",
+            "prune",
+            "--docs-dir",
+            &docs_str,
+        ],
+        &[],
+    );
+    assert!(
+        prune_default.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&prune_default.stderr)
+    );
+    let prune_stdout = String::from_utf8_lossy(&prune_default.stdout);
+    assert!(
+        prune_stdout.contains(
+            "preserved (index page; pass --include-index to prune): 'Home' -> 'index.md' ((root))"
+        ),
+        "stdout:\n{prune_stdout}"
+    );
+    let after_default = fs::read_to_string(&nav_path).unwrap();
+    assert!(!after_default.contains("about.md"), "{after_default}");
+    assert!(after_default.contains("index.md"), "{after_default}");
+    assert!(
+        after_default.contains("breads/sourdough.md"),
+        "{after_default}"
+    );
+
+    // JSON prune with --include-index removes broken index.md
+    let prune_inc = run_cli(
+        bin,
+        Some(&project),
+        &[
+            "-c",
+            &cook_str,
+            "-o",
+            &wrong_out_str,
+            "--nav-file",
+            &nav_str,
+            "nav",
+            "prune",
+            "--docs-dir",
+            &docs_str,
+            "--include-index",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        prune_inc.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&prune_inc.stderr)
+    );
+    let inc_json: serde_json::Value = serde_json::from_slice(&prune_inc.stdout).unwrap();
+    assert_eq!(inc_json["modified"], true, "{inc_json}");
+    assert_eq!(inc_json["preserved_broken"], serde_json::json!([]));
+
+    // Subsequent strict audit passes with 0 broken entries
+    let audit_clean = run_cli(
+        bin,
+        Some(&project),
+        &[
+            "-c",
+            &cook_str,
+            "-o",
+            &wrong_out_str,
+            "--nav-file",
+            &nav_str,
+            "nav",
+            "audit",
+            "--docs-dir",
+            &docs_str,
+            "--strict",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        audit_clean.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&audit_clean.stdout),
+        String::from_utf8_lossy(&audit_clean.stderr)
+    );
+}
+
+#[test]
+fn regression_wave3_optional_fixed_ranges_and_cookware_notes() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+
+    let dir = TempDir::new("wave3_e2e");
+    let cook_dir = dir.path().join("cook");
+    fs::create_dir_all(&cook_dir).unwrap();
+    fs::write(
+        cook_dir.join("Baked Pasta.cook"),
+        "\
+---\n\
+serves: 4\n\
+---\n\
+Cook @parmesan{100%g}, @salt{=1%tsp}, and @chili{=1—2%tsp} in #skillet|pan{1}(cast iron) and #ramekins{2-3} for ~{20—25%minutes}.\n\
+\n\
+Top with @?parmesan{50%g}(grated) using #?stand mixer{} and #ramekins{2-3}.\n",
+    )
+    .unwrap();
+
+    // 1. Default Markdown output via --dry-run
+    let dry = run_cli(bin, Some(dir.path()), &["-c", "cook", "-d"], &[]);
+    assert!(
+        dry.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let md = String::from_utf8_lossy(&dry.stdout);
+    assert!(md.contains("| 25 minutes |"), "md:\n{md}");
+    assert!(md.contains("- 100 g parmesan\n"), "md:\n{md}");
+    assert!(
+        md.contains("- 50 g parmesan, grated (optional)\n"),
+        "md:\n{md}"
+    );
+    assert!(md.contains("- 1 tsp salt\n"), "md:\n{md}");
+    assert!(md.contains("- 1-2 tsp chili\n"), "md:\n{md}");
+    assert!(md.contains("- 1 skillet, cast iron\n"), "md:\n{md}");
+    assert!(md.contains("- 4-6 ramekins\n"), "md:\n{md}");
+    assert!(md.contains("- stand mixer (optional)"), "md:\n{md}");
+    assert!(md.contains("in pan and"), "md:\n{md}");
+
+    // 2. JSON output via --jsonify
+    let json_out = run_cli(bin, Some(dir.path()), &["-c", "cook", "-j"], &[]);
+    assert!(
+        json_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    let timer = &parsed["Steps"][0]["Timers"][0];
+    assert_eq!(timer["Duration"], 25.0);
+    assert_eq!(timer["DurationRaw"], "20-25");
+
+    let ings = parsed["Ingredients"].as_array().unwrap();
+    let req_parmesan = ings
+        .iter()
+        .find(|i| i["Name"] == "parmesan" && i.get("Optional").is_none())
+        .expect("required parmesan without Optional field");
+    assert_eq!(req_parmesan["Amount"]["Quantity"], 100.0);
+    assert!(req_parmesan["Amount"].get("Fixed").is_none());
+
+    let opt_parmesan = ings
+        .iter()
+        .find(|i| i["Name"] == "parmesan" && i["Optional"] == true)
+        .expect("optional parmesan");
+    assert_eq!(opt_parmesan["Amount"]["Quantity"], 50.0);
+    assert_eq!(opt_parmesan["Note"], "grated");
+
+    let salt = ings.iter().find(|i| i["Name"] == "salt").unwrap();
+    assert_eq!(salt["Amount"]["Fixed"], true);
+    let chili = ings.iter().find(|i| i["Name"] == "chili").unwrap();
+    assert_eq!(chili["Amount"]["Fixed"], true);
+    assert_eq!(chili["Amount"]["QuantityRaw"], "1-2");
+
+    let cw = parsed["Cookware"].as_array().unwrap();
+    let skillet = cw.iter().find(|c| c["Name"] == "skillet").unwrap();
+    assert_eq!(skillet["Note"], "cast iron");
+    assert!(skillet.get("Optional").is_none());
+    let ramekins = cw.iter().find(|c| c["Name"] == "ramekins").unwrap();
+    assert_eq!(ramekins["QuantityRaw"], "4-6");
+    let mixer = cw.iter().find(|c| c["Name"] == "stand mixer").unwrap();
+    assert_eq!(mixer["Optional"], true);
+
+    // 3. Custom template scaling respects Fixed quantities and keeps Optional separate
+    fs::write(
+        cook_dir.join("recipe.md.gotmpl"),
+        "{{- range scale 2 .Ingredients }}\n- {{ .Amount.QuantityRaw }} {{ .Amount.Unit }} {{ .Name }}{{ if .Optional }} (optional){{ end }}\n{{- end }}",
+    )
+    .unwrap();
+    let scaled = run_cli(bin, Some(dir.path()), &["-c", "cook", "-d"], &[]);
+    assert!(
+        scaled.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&scaled.stderr)
+    );
+    let scaled_md = String::from_utf8_lossy(&scaled.stdout);
+    assert!(
+        scaled_md.contains("- 200 g parmesan\n"),
+        "scaled:\n{scaled_md}"
+    );
+    assert!(
+        scaled_md.contains("- 100 g parmesan (optional)\n"),
+        "scaled:\n{scaled_md}"
+    );
+    assert!(scaled_md.contains("- 1 tsp salt\n"), "scaled:\n{scaled_md}");
+    assert!(
+        scaled_md.contains("- 1-2 tsp chili"),
+        "scaled:\n{scaled_md}"
     );
 }
