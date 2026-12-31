@@ -39,6 +39,7 @@ _cook-docs() {
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--note-style=[how Cooklang '\''>'\'' notes render\: section, admonition, or inline-admonition]:STYLE:_default' \
 '--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
 '--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
@@ -102,6 +103,7 @@ _arguments "${_arguments_options[@]}" : \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--note-style=[how Cooklang '\''>'\'' notes render\: section, admonition, or inline-admonition]:STYLE:_default' \
 '--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
 '--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
@@ -152,6 +154,7 @@ _arguments "${_arguments_options[@]}" : \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--note-style=[how Cooklang '\''>'\'' notes render\: section, admonition, or inline-admonition]:STYLE:_default' \
 '--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
 '--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
@@ -203,6 +206,7 @@ _arguments "${_arguments_options[@]}" : \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--note-style=[how Cooklang '\''>'\'' notes render\: section, admonition, or inline-admonition]:STYLE:_default' \
 '--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
 '--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
@@ -229,7 +233,7 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (doctor)
 _arguments "${_arguments_options[@]}" : \
-'*--only=[Comma-separated recipe check categories to run (syntax,images,metadata,emojis,ignored,nav)]:CATEGORIES:_default' \
+'*--only=[Comma-separated recipe check categories to run (syntax,images,metadata,emojis,ignored,references,nav)]:CATEGORIES:_default' \
 '*--ignore-rule=[Comma-separated category, rule, or nav sub-kind names to ignore (e.g. deprecated_metadata_syntax,nav_missing)]:RULES:_default' \
 '*--strict-only=[Comma-separated categories, rules, or nav sub-kinds whose warnings fail health (e.g. emojis,nav_duplicate)]:CATEGORIES:_default' \
 '-C+[path to configuration file (TOML, YAML, or JSON)]: :_default' \
@@ -256,11 +260,12 @@ _arguments "${_arguments_options[@]}" : \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--note-style=[how Cooklang '\''>'\'' notes render\: section, admonition, or inline-admonition]:STYLE:_default' \
 '--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
 '--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
 '--json[Output doctor report in JSON format]' \
-'--check-recipes[Validate recipe syntax, companion images, required metadata, emoji mappings, and ignored ingredients]' \
+'--check-recipes[Validate recipe syntax, companion images, required metadata, emoji mappings, ignored ingredients, and recipe references]' \
 '--strict[Treat warnings as unhealthy and exit non-zero]' \
 '--ignore-warnings[Suppress warning checks from output and health evaluation]' \
 '--include-unbacked-docs[Warn on Markdown files in output_dir absent from nav_file]' \
@@ -313,6 +318,7 @@ _arguments "${_arguments_options[@]}" : \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--note-style=[how Cooklang '\''>'\'' notes render\: section, admonition, or inline-admonition]:STYLE:_default' \
 '--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
 '--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
@@ -376,6 +382,7 @@ _arguments "${_arguments_options[@]}" : \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--note-style=[how Cooklang '\''>'\'' notes render\: section, admonition, or inline-admonition]:STYLE:_default' \
 '--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
 '--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
@@ -430,6 +437,7 @@ _arguments "${_arguments_options[@]}" : \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--note-style=[how Cooklang '\''>'\'' notes render\: section, admonition, or inline-admonition]:STYLE:_default' \
 '--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
 '--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
@@ -483,6 +491,7 @@ _arguments "${_arguments_options[@]}" : \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--note-style=[how Cooklang '\''>'\'' notes render\: section, admonition, or inline-admonition]:STYLE:_default' \
 '--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
 '--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
@@ -535,6 +544,7 @@ _arguments "${_arguments_options[@]}" : \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--note-style=[how Cooklang '\''>'\'' notes render\: section, admonition, or inline-admonition]:STYLE:_default' \
 '--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
 '--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \
@@ -629,6 +639,7 @@ _arguments "${_arguments_options[@]}" : \
 '--emoji-file=[optional YAML/TOML/JSON file mapping ingredients and cookware to emojis]: :_default' \
 '--weights-file=[optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion]: :_default' \
 '--link-dirs=[comma-separated recipe subdirectories eligible for linkRecipe cross-linking]: :_default' \
+'--note-style=[how Cooklang '\''>'\'' notes render\: section, admonition, or inline-admonition]:STYLE:_default' \
 '--required-metadata=[comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)]: :_default' \
 '--ignored-ingredients-file=[optional YAML/TOML/JSON list of ingredients that should not be tagged with '\''@'\'' (checked by doctor --check-recipes)]: :_default' \
 '--nav-file=[optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into]:PATH:_default' \

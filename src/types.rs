@@ -2,6 +2,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
 pub const DEFAULT_IMAGE_QUALITY: u8 = 80;
+pub const DEFAULT_NOTE_STYLE: &str = "section";
+
+fn default_note_style() -> String {
+    DEFAULT_NOTE_STYLE.to_string()
+}
+
+fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
+}
 
 fn default_image_quality() -> u8 {
     DEFAULT_IMAGE_QUALITY
@@ -343,6 +352,14 @@ pub struct Config {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub recipe_files: Vec<String>,
+    #[serde(
+        rename = "NoteStyle",
+        alias = "note-style",
+        alias = "note_style",
+        alias = "noteStyle",
+        default = "default_note_style"
+    )]
+    pub note_style: String,
 }
 
 impl Default for Config {
@@ -383,6 +400,7 @@ impl Default for Config {
             merge: false,
             force: false,
             recipe_files: Vec::new(),
+            note_style: default_note_style(),
         }
     }
 }
@@ -415,6 +433,12 @@ pub struct Ingredient {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub optional: bool,
+    #[serde(
+        rename = "Reference",
+        default,
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub reference: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -494,6 +518,18 @@ pub struct Info {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SectionItem {
+    #[serde(rename = "Kind")]
+    pub kind: String,
+    #[serde(rename = "StepNumber", default, skip_serializing_if = "is_zero_usize")]
+    pub step_number: usize,
+    #[serde(rename = "Step", default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<Step>,
+    #[serde(rename = "Note", default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Section {
     #[serde(rename = "Name")]
     pub name: String,
@@ -501,6 +537,8 @@ pub struct Section {
     pub steps: Vec<Step>,
     #[serde(rename = "Notes", default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    #[serde(rename = "Items", default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<SectionItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

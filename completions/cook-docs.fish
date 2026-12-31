@@ -1,6 +1,6 @@
 # Print an optspec for argparse to handle cmd's options that are independent of any subcommand.
 function __fish_cook_docs_global_optspecs
-    string join \n v/version C/config= d/dry-run no-dry-run j/jsonify json-array jobs= i/ignore-file= c/recipe-search-root= l/log-level= t/template-files= w/word-wrap= o/output-dir= assets-dir= image-ext= image-ext-map= convert-images= no-convert-images image-quality= optimize-png no-optimize-png optimize-png-level= emoji-file= weights-file= link-dirs= link-in-steps no-link-in-steps required-metadata= ignored-ingredients-file= nav-file= no-nav-sync prune-nav no-prune-nav merge no-merge force watch debounce= h/help
+    string join \n v/version C/config= d/dry-run no-dry-run j/jsonify json-array jobs= i/ignore-file= c/recipe-search-root= l/log-level= t/template-files= w/word-wrap= o/output-dir= assets-dir= image-ext= image-ext-map= convert-images= no-convert-images image-quality= optimize-png no-optimize-png optimize-png-level= emoji-file= weights-file= link-dirs= link-in-steps no-link-in-steps note-style= required-metadata= ignored-ingredients-file= nav-file= no-nav-sync prune-nav no-prune-nav merge no-merge force watch debounce= h/help
 end
 
 function __fish_cook_docs_needs_command
@@ -41,6 +41,7 @@ complete -c cook-docs -n "__fish_cook_docs_needs_command" -l optimize-png-level 
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l emoji-file -d 'optional YAML/TOML/JSON file mapping ingredients and cookware to emojis' -r
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l weights-file -d 'optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion' -r
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l link-dirs -d 'comma-separated recipe subdirectories eligible for linkRecipe cross-linking' -r
+complete -c cook-docs -n "__fish_cook_docs_needs_command" -l note-style -d 'how Cooklang \'>\' notes render: section, admonition, or inline-admonition' -r
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l required-metadata -d 'comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)' -r
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_needs_command" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r
@@ -88,6 +89,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l optimize-p
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l emoji-file -d 'optional YAML/TOML/JSON file mapping ingredients and cookware to emojis' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l weights-file -d 'optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l link-dirs -d 'comma-separated recipe subdirectories eligible for linkRecipe cross-linking' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l note-style -d 'how Cooklang \'>\' notes render: section, admonition, or inline-admonition' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l required-metadata -d 'comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand watch" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r
@@ -124,6 +126,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l opti
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l emoji-file -d 'optional YAML/TOML/JSON file mapping ingredients and cookware to emojis' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l weights-file -d 'optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l link-dirs -d 'comma-separated recipe subdirectories eligible for linkRecipe cross-linking' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l note-style -d 'how Cooklang \'>\' notes render: section, admonition, or inline-admonition' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l required-metadata -d 'comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand completions" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r
@@ -160,6 +163,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l optimize-png
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l emoji-file -d 'optional YAML/TOML/JSON file mapping ingredients and cookware to emojis' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l weights-file -d 'optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l link-dirs -d 'comma-separated recipe subdirectories eligible for linkRecipe cross-linking' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l note-style -d 'how Cooklang \'>\' notes render: section, admonition, or inline-admonition' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l required-metadata -d 'comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r
@@ -179,7 +183,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l merge -d 'me
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l no-merge -d 'disable merge mode configured in config file or environment'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -l force -d 'force full overwrite of existing Markdown files even when --merge / merge is enabled'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand man" -s h -l help -d 'Print help'
-complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l only -d 'Comma-separated recipe check categories to run (syntax,images,metadata,emojis,ignored,nav)' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l only -d 'Comma-separated recipe check categories to run (syntax,images,metadata,emojis,ignored,references,nav)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l ignore-rule -d 'Comma-separated category, rule, or nav sub-kind names to ignore (e.g. deprecated_metadata_syntax,nav_missing)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l strict-only -d 'Comma-separated categories, rules, or nav sub-kinds whose warnings fail health (e.g. emojis,nav_duplicate)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -s C -l config -d 'path to configuration file (TOML, YAML, or JSON)' -r
@@ -199,11 +203,12 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l optimize-
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l emoji-file -d 'optional YAML/TOML/JSON file mapping ingredients and cookware to emojis' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l weights-file -d 'optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l link-dirs -d 'comma-separated recipe subdirectories eligible for linkRecipe cross-linking' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l note-style -d 'how Cooklang \'>\' notes render: section, admonition, or inline-admonition' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l required-metadata -d 'comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l json -d 'Output doctor report in JSON format'
-complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l check-recipes -d 'Validate recipe syntax, companion images, required metadata, emoji mappings, and ignored ingredients'
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l check-recipes -d 'Validate recipe syntax, companion images, required metadata, emoji mappings, ignored ingredients, and recipe references'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l strict -d 'Treat warnings as unhealthy and exit non-zero'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l ignore-warnings -d 'Suppress warning checks from output and health evaluation'
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand doctor" -l include-unbacked-docs -d 'Warn on Markdown files in output_dir absent from nav_file'
@@ -241,6 +246,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -l emoji-file -d 'optional YAML/TOML/JSON file mapping ingredients and cookware to emojis' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -l weights-file -d 'optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -l link-dirs -d 'comma-separated recipe subdirectories eligible for linkRecipe cross-linking' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -l note-style -d 'how Cooklang \'>\' notes render: section, admonition, or inline-admonition' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -l required-metadata -d 'comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and not __fish_seen_subcommand_from audit prune dedupe sync help" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r
@@ -287,6 +293,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l emoji-file -d 'optional YAML/TOML/JSON file mapping ingredients and cookware to emojis' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l weights-file -d 'optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l link-dirs -d 'comma-separated recipe subdirectories eligible for linkRecipe cross-linking' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l note-style -d 'how Cooklang \'>\' notes render: section, admonition, or inline-admonition' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l required-metadata -d 'comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from audit" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r
@@ -327,6 +334,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l emoji-file -d 'optional YAML/TOML/JSON file mapping ingredients and cookware to emojis' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l weights-file -d 'optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l link-dirs -d 'comma-separated recipe subdirectories eligible for linkRecipe cross-linking' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l note-style -d 'how Cooklang \'>\' notes render: section, admonition, or inline-admonition' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l required-metadata -d 'comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from prune" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r
@@ -366,6 +374,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l emoji-file -d 'optional YAML/TOML/JSON file mapping ingredients and cookware to emojis' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l weights-file -d 'optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l link-dirs -d 'comma-separated recipe subdirectories eligible for linkRecipe cross-linking' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l note-style -d 'how Cooklang \'>\' notes render: section, admonition, or inline-admonition' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l required-metadata -d 'comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from dedupe" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r
@@ -404,6 +413,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l emoji-file -d 'optional YAML/TOML/JSON file mapping ingredients and cookware to emojis' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l weights-file -d 'optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l link-dirs -d 'comma-separated recipe subdirectories eligible for linkRecipe cross-linking' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l note-style -d 'how Cooklang \'>\' notes render: section, admonition, or inline-admonition' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l required-metadata -d 'comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand nav; and __fish_seen_subcommand_from sync" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r
@@ -449,6 +459,7 @@ complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l opti
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l emoji-file -d 'optional YAML/TOML/JSON file mapping ingredients and cookware to emojis' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l weights-file -d 'optional YAML/TOML/JSON ingredient density file for toGrams volume-to-weight conversion' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l link-dirs -d 'comma-separated recipe subdirectories eligible for linkRecipe cross-linking' -r
+complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l note-style -d 'how Cooklang \'>\' notes render: section, admonition, or inline-admonition' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l required-metadata -d 'comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l ignored-ingredients-file -d 'optional YAML/TOML/JSON list of ingredients that should not be tagged with \'@\' (checked by doctor --check-recipes)' -r
 complete -c cook-docs -n "__fish_cook_docs_using_subcommand self-update" -l nav-file -d 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into' -r

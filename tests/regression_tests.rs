@@ -5290,3 +5290,232 @@ fn regression_wave4_metadata_aliases_nested_yaml_servings_and_hard_breaks() {
         "custom:\n{custom_md}"
     );
 }
+
+#[test]
+fn test_wave5_recipe_references_note_links_and_note_style() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+    let dir = TempDir::new("wave5_refs_notes_style");
+    let cook = dir.path().join("cook");
+    let sauces = cook.join("sauces");
+    let mains = cook.join("mains");
+    fs::create_dir_all(&sauces).unwrap();
+    fs::create_dir_all(&mains).unwrap();
+
+    fs::write(sauces.join("Hollandaise.cook"), "Whisk @egg yolk{2}.\n").unwrap();
+    fs::write(sauces.join("Chimichurri.cook"), "Chop @parsley{1%cup}.\n").unwrap();
+    fs::write(cook.join("Spinach pie.cook"), "Bake @spinach{200%g}.\n").unwrap();
+    fs::write(dir.path().join("outside.cook"), "Secret @salt.\n").unwrap();
+
+    let benedict = mains.join("Eggs Benedict.cook");
+    fs::write(
+        &benedict,
+        concat!(
+            "== Assembly ==\n",
+            "> [!tip] Make ahead\n",
+            "> Pair with [**Spinach** pie](<./Spinach pie.cook>) or [External](https://example.com).\n",
+            "\n",
+            "Spoon @./sauces/Hollandaise{150%g} and @?./sauces/Chimichurri{} over eggs.\n",
+            "\n",
+            "> [!warning] Avoid [Bad](javascript:alert(1)), [Escape](../../outside.cook), [Missing](./Nope.cook).\n",
+            "\n",
+            "Finish with @../sauces/Hollandaise{50%g}.\n",
+        ),
+    )
+    .unwrap();
+
+    // 1. --jsonify: clean Name, Reference, aggregated quantity, optional flag, and Section.Items order
+    let json_out = run_cli(
+        bin,
+        Some(dir.path()),
+        &["-c", "cook", "--jsonify", "cook/mains/Eggs Benedict.cook"],
+        &[],
+    );
+    assert!(
+        json_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+    let parsed: Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    let ings = parsed["Ingredients"].as_array().unwrap();
+    let hollandaise = ings
+        .iter()
+        .find(|i| i["Name"] == "Hollandaise")
+        .expect("Hollandaise ingredient");
+    assert_eq!(hollandaise["Reference"], "./sauces/Hollandaise");
+    assert_eq!(hollandaise["Amount"]["Quantity"], 200.0);
+    let chimichurri = ings
+        .iter()
+        .find(|i| i["Name"] == "Chimichurri")
+        .expect("Chimichurri ingredient");
+    assert_eq!(chimichurri["Optional"], true);
+    let items = parsed["Sections"][0]["Items"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[0]["Kind"], "note");
+    assert_eq!(items[1]["Kind"], "step");
+    assert_eq!(items[1]["StepNumber"], 1);
+    assert_eq!(items[2]["Kind"], "note");
+    assert_eq!(items[3]["Kind"], "step");
+    assert_eq!(items[3]["StepNumber"], 2);
+
+    // 2. Default (section) mode
+    let sec_out = run_cli(
+        bin,
+        Some(dir.path()),
+        &["-c", "cook", "-d", "cook/mains/Eggs Benedict.cook"],
+        &[],
+    );
+    assert!(
+        sec_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&sec_out.stderr)
+    );
+    let sec_md = String::from_utf8_lossy(&sec_out.stdout);
+    assert!(
+        sec_md.contains("- 200 g [Hollandaise](../sauces/hollandaise.md)"),
+        "sec_md:\n{sec_md}"
+    );
+    assert!(
+        sec_md.contains("- [Chimichurri](../sauces/chimichurri.md) (optional)"),
+        "sec_md:\n{sec_md}"
+    );
+    assert!(
+        sec_md.contains("Spoon [Hollandaise](../sauces/hollandaise.md) and [Chimichurri](../sauces/chimichurri.md)"),
+        "sec_md:\n{sec_md}"
+    );
+    assert!(sec_md.contains("## :memo: Notes"), "sec_md:\n{sec_md}");
+    assert!(
+        sec_md.contains("[**Spinach** pie](../spinach-pie.md)"),
+        "sec_md:\n{sec_md}"
+    );
+    assert!(
+        sec_md.contains("[External](https://example.com)"),
+        "sec_md:\n{sec_md}"
+    );
+    assert!(
+        sec_md.contains("Avoid Bad, Escape, Missing."),
+        "sec_md:\n{sec_md}"
+    );
+    assert!(!sec_md.contains("!!! tip"), "sec_md:\n{sec_md}");
+
+    // 3. --note-style admonition
+    let adm_out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            "cook",
+            "-d",
+            "--note-style",
+            "admonition",
+            "cook/mains/Eggs Benedict.cook",
+        ],
+        &[],
+    );
+    assert!(
+        adm_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&adm_out.stderr)
+    );
+    let adm_md = String::from_utf8_lossy(&adm_out.stdout);
+    assert!(adm_md.contains("## :memo: Notes"), "adm_md:\n{adm_md}");
+    assert!(
+        adm_md.contains(
+            "!!! tip \"Make ahead\"\n\n    Pair with [**Spinach** pie](../spinach-pie.md) or [External](https://example.com)."
+        ),
+        "adm_md:\n{adm_md}"
+    );
+    assert!(
+        adm_md.contains("!!! warning\n\n    Avoid Bad, Escape, Missing."),
+        "adm_md:\n{adm_md}"
+    );
+
+    // 4. COOK_DOCS_NOTE_STYLE=inline-admonition
+    let inline_out = run_cli(
+        bin,
+        Some(dir.path()),
+        &["-c", "cook", "-d", "cook/mains/Eggs Benedict.cook"],
+        &[("COOK_DOCS_NOTE_STYLE", "inline-admonition")],
+    );
+    assert!(
+        inline_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&inline_out.stderr)
+    );
+    let inline_md = String::from_utf8_lossy(&inline_out.stdout);
+    assert!(
+        !inline_md.contains("## :memo: Notes"),
+        "inline_md:\n{inline_md}"
+    );
+    let p_tip = inline_md
+        .find("!!! tip \"Make ahead\"")
+        .expect("inline tip");
+    let p_s1 = inline_md.find("#### Step 1").expect("step 1");
+    let p_warn = inline_md.find("!!! warning").expect("inline warning");
+    let p_s2 = inline_md.find("#### Step 2").expect("step 2");
+    assert!(
+        p_tip < p_s1 && p_s1 < p_warn && p_warn < p_s2,
+        "order:\n{inline_md}"
+    );
+
+    // 5. doctor --check-recipes --only references (valid -> exit 0; broken/escaping -> exit non-zero)
+    let doc_ok = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            "cook",
+            "doctor",
+            "--check-recipes",
+            "--only",
+            "references",
+        ],
+        &[],
+    );
+    assert!(
+        doc_ok.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&doc_ok.stdout),
+        String::from_utf8_lossy(&doc_ok.stderr)
+    );
+
+    fs::write(
+        mains.join("Broken.cook"),
+        "Add @./sauces/Missing{1%tbsp} and @../../outside{1%tsp}.\n",
+    )
+    .unwrap();
+    let doc_bad = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            "cook",
+            "doctor",
+            "--check-recipes",
+            "--only",
+            "references",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(!doc_bad.status.success(), "expected non-zero doctor exit");
+    let rep: Value = serde_json::from_slice(&doc_bad.stdout).unwrap();
+    let ref_errs: Vec<_> = rep["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["category"] == "recipe_references" && c["severity"] == "error")
+        .collect();
+    assert_eq!(ref_errs.len(), 2, "report: {rep:#?}");
+    assert!(
+        ref_errs
+            .iter()
+            .any(|c| c["details"]["reference"] == "./sauces/Missing")
+    );
+    assert!(
+        ref_errs
+            .iter()
+            .any(|c| c["details"]["reference"] == "../../outside")
+    );
+}

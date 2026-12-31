@@ -118,6 +118,7 @@ pub enum RecipeCheckKind {
     Metadata,
     Emojis,
     Ignored,
+    References,
     Nav,
 }
 
@@ -130,9 +131,10 @@ impl RecipeCheckKind {
             "metadata" | "recipe_metadata" => Ok(Self::Metadata),
             "emojis" | "emoji" | "recipe_emojis" => Ok(Self::Emojis),
             "ignored" | "ignored_ingredients" | "recipe_ignored" => Ok(Self::Ignored),
+            "references" | "reference" | "refs" | "recipe_references" => Ok(Self::References),
             "nav" | "nav_file" => Ok(Self::Nav),
             other => Err(format!(
-                "Unknown --only check category '{other}': expected one of syntax, images, metadata, emojis, ignored, nav"
+                "Unknown --only check category '{other}': expected one of syntax, images, metadata, emojis, ignored, references, nav"
             )),
         }
     }
@@ -144,6 +146,7 @@ impl RecipeCheckKind {
             Self::Metadata => category == "recipe_metadata",
             Self::Emojis => category == "recipe_emojis",
             Self::Ignored => category == "recipe_ignored",
+            Self::References => category == "recipe_references",
             Self::Nav => matches!(category, "nav" | "nav_file"),
         }
     }
@@ -853,17 +856,20 @@ fn check_recipes(
     let run_metadata = run_all || only.contains(&RecipeCheckKind::Metadata);
     let run_emojis = run_all || only.contains(&RecipeCheckKind::Emojis);
     let run_ignored = run_all || only.contains(&RecipeCheckKind::Ignored);
-    let needs_parse = run_syntax || run_metadata || run_emojis || run_ignored;
+    let run_references = run_all || only.contains(&RecipeCheckKind::References);
+    let needs_parse = run_syntax || run_metadata || run_emojis || run_ignored || run_references;
 
     let mut syntax_issues = Vec::new();
     let mut image_issues = Vec::new();
     let mut metadata_issues = Vec::new();
     let mut emoji_issues = Vec::new();
     let mut ignored_issues = Vec::new();
+    let mut ref_issues = Vec::new();
 
     let mut syntax_errors = 0usize;
     let mut syntax_warnings = 0usize;
     let mut parsed_count = 0usize;
+    let mut checked_ref_count = 0usize;
 
     let required_keys: Vec<&str> = config
         .required_metadata
@@ -1047,6 +1053,31 @@ fn check_recipes(
                         });
                     }
                 }
+
+                if run_references {
+                    for ref_path in &validation.recipe_references {
+                        checked_ref_count += 1;
+                        if crate::enrichment::resolve_recipe_reference(
+                            ref_path,
+                            recipe_path,
+                            config,
+                        )
+                        .is_none()
+                        {
+                            ref_issues.push(DoctorCheck {
+                                category: "recipe_references".into(),
+                                severity: CheckSeverity::Error,
+                                message: format!(
+                                    "Broken recipe reference '{}' in '{}'",
+                                    ref_path,
+                                    recipe_path.display()
+                                ),
+                                path: Some(recipe_path.clone()),
+                                details: Some(serde_json::json!({ "reference": ref_path })),
+                            });
+                        }
+                    }
+                }
             }
             Err(err) => {
                 syntax_errors += 1;
@@ -1145,6 +1176,26 @@ fn check_recipes(
             });
         } else {
             checks.extend(ignored_issues);
+        }
+    }
+
+    if run_references {
+        if !ref_issues.is_empty() {
+            checks.extend(ref_issues);
+        } else if (checked_ref_count > 0 || only.contains(&RecipeCheckKind::References))
+            && parsed_count == recipes.len()
+        {
+            checks.push(DoctorCheck {
+                category: "recipe_references".into(),
+                severity: CheckSeverity::Ok,
+                message: format!(
+                    "All {} recipe reference(s) valid across {} recipe(s)",
+                    checked_ref_count,
+                    recipes.len()
+                ),
+                path: None,
+                details: None,
+            });
         }
     }
 
@@ -2889,6 +2940,88 @@ nav = [
                     && c.severity == CheckSeverity::Warning),
             "{rep_ignored:#?}"
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_doctor_validates_file_based_recipe_references() {
+        let dir = temp_dir("doctor_refs");
+        let cook = dir.join("cook");
+        let sauces = cook.join("sauces");
+        let mains = cook.join("mains");
+        fs::create_dir_all(&sauces).unwrap();
+        fs::create_dir_all(&mains).unwrap();
+
+        fs::write(sauces.join("Hollandaise.cook"), "Whisk @egg yolk{2}.\n").unwrap();
+        fs::write(dir.join("outside.cook"), "Secret @salt.\n").unwrap();
+
+        let good = mains.join("Good.cook");
+        fs::write(&good, "Top with @./sauces/Hollandaise{100%g}.\n").unwrap();
+        let bad = mains.join("Bad.cook");
+        fs::write(
+            &bad,
+            "Top with @./sauces/Missing{100%g} and @../../outside{}.\n",
+        )
+        .unwrap();
+
+        let only_refs = vec![RecipeCheckKind::parse("references").unwrap()];
+
+        let ok_cfg = Config {
+            ignore_file: String::new(),
+            recipe_search_root: cook.to_string_lossy().to_string(),
+            recipe_files: vec![good.to_string_lossy().to_string()],
+            ..Config::default()
+        };
+        let rep_ok = run_doctor_with_options(
+            None,
+            &Ok(ok_cfg),
+            DoctorOptions {
+                check_recipes: true,
+                only: only_refs.clone(),
+                ..DoctorOptions::default()
+            },
+        );
+        assert!(rep_ok.healthy, "{rep_ok:#?}");
+        assert!(
+            rep_ok
+                .checks
+                .iter()
+                .any(|c| c.category == "recipe_references" && c.severity == CheckSeverity::Ok)
+        );
+
+        let bad_cfg = Config {
+            ignore_file: String::new(),
+            recipe_search_root: cook.to_string_lossy().to_string(),
+            recipe_files: vec![bad.to_string_lossy().to_string()],
+            ..Config::default()
+        };
+        let rep_bad = run_doctor_with_options(
+            None,
+            &Ok(bad_cfg),
+            DoctorOptions {
+                check_recipes: true,
+                only: only_refs,
+                ..DoctorOptions::default()
+            },
+        );
+        assert!(!rep_bad.healthy, "{rep_bad:#?}");
+        let ref_errs: Vec<_> = rep_bad
+            .checks
+            .iter()
+            .filter(|c| c.category == "recipe_references" && c.severity == CheckSeverity::Error)
+            .collect();
+        assert_eq!(ref_errs.len(), 2, "{rep_bad:#?}");
+        assert!(ref_errs.iter().any(|c| {
+            c.details
+                .as_ref()
+                .is_some_and(|d| d["reference"] == "./sauces/Missing")
+        }));
+        assert!(ref_errs.iter().any(|c| {
+            c.details
+                .as_ref()
+                .is_some_and(|d| d["reference"] == "../../outside")
+        }));
 
         let _ = fs::remove_dir_all(&dir);
     }

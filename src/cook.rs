@@ -266,6 +266,7 @@ pub struct RecipeValidation {
     pub metadata: std::collections::HashMap<String, String>,
     pub ingredients: Vec<String>,
     pub cookware: Vec<String>,
+    pub recipe_references: Vec<String>,
 }
 
 fn format_cooklang_diag(content: &str, diag: &cooklang::error::SourceDiag) -> String {
@@ -305,6 +306,7 @@ pub fn validate_recipe_file(recipe_path: &str) -> Result<RecipeValidation, Strin
     let mut metadata = std::collections::HashMap::new();
     let mut ingredients = Vec::new();
     let mut cookware = Vec::new();
+    let mut recipe_references = Vec::new();
 
     if let Some(recipe) = parsed.into_output() {
         for (k, v) in &recipe.metadata.map {
@@ -331,6 +333,15 @@ pub fn validate_recipe_file(recipe_path: &str) -> Result<RecipeValidation, Strin
             if !ing.name.trim().is_empty() {
                 ingredients.push(ing.name.clone());
             }
+            if let Some(r) = &ing.reference {
+                let ref_path = r.path("/");
+                if !recipe_references
+                    .iter()
+                    .any(|existing| existing == &ref_path)
+                {
+                    recipe_references.push(ref_path);
+                }
+            }
         }
         for cw in &recipe.cookware {
             if !cw.name.trim().is_empty() {
@@ -345,6 +356,7 @@ pub fn validate_recipe_file(recipe_path: &str) -> Result<RecipeValidation, Strin
         metadata,
         ingredients,
         cookware,
+        recipe_references,
     })
 }
 
@@ -566,8 +578,17 @@ fn add_to_grouped_quantity(
     group.add(qty, converter);
 }
 
+fn strip_cook_ext(s: &str) -> &str {
+    if s.len() >= 5 && s[s.len() - 5..].eq_ignore_ascii_case(".cook") {
+        &s[..s.len() - 5]
+    } else {
+        s
+    }
+}
+
 struct IngredientAgg {
     name: String,
+    reference: String,
     scalable_group: cooklang::quantity::GroupedQuantity,
     fixed_group: cooklang::quantity::GroupedQuantity,
     group_order: Vec<bool>,
@@ -579,23 +600,44 @@ struct IngredientAgg {
 fn aggregate_ingredients(
     parsed_recipe: &cooklang::Recipe,
     converter: &cooklang::Converter,
+    current_recipe_path: &Path,
+    config: &crate::types::Config,
 ) -> Vec<crate::types::Ingredient> {
-    let mut order: Vec<(String, bool)> = Vec::new();
-    let mut entries: std::collections::HashMap<(String, bool), IngredientAgg> =
+    let mut order: Vec<(String, bool, String)> = Vec::new();
+    let mut entries: std::collections::HashMap<(String, bool, String), IngredientAgg> =
         std::collections::HashMap::new();
 
     for ing in &parsed_recipe.ingredients {
-        if ing.name.trim().is_empty() {
+        let raw_name = if ing.reference.is_some() {
+            strip_cook_ext(&ing.name)
+        } else {
+            ing.name.as_str()
+        };
+        if raw_name.trim().is_empty() {
             continue;
         }
+        let ref_path = ing
+            .reference
+            .as_ref()
+            .map(|r| r.path("/"))
+            .unwrap_or_default();
+        let ref_key = if ref_path.is_empty() {
+            String::new()
+        } else {
+            crate::enrichment::resolve_recipe_reference(&ref_path, current_recipe_path, config)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| ref_path.to_ascii_lowercase())
+        };
         let key = (
-            ing.name.trim().to_ascii_lowercase(),
+            raw_name.trim().to_ascii_lowercase(),
             ing.modifiers().is_optional(),
+            ref_key,
         );
         let agg = entries.entry(key.clone()).or_insert_with(|| {
             order.push(key);
             IngredientAgg {
-                name: ing.name.clone(),
+                name: raw_name.to_string(),
+                reference: ref_path.clone(),
                 scalable_group: cooklang::quantity::GroupedQuantity::empty(),
                 fixed_group: cooklang::quantity::GroupedQuantity::empty(),
                 group_order: Vec::new(),
@@ -645,6 +687,7 @@ fn aggregate_ingredients(
                 },
                 note,
                 optional,
+                reference: agg.reference,
             });
             continue;
         }
@@ -665,6 +708,7 @@ fn aggregate_ingredients(
                         amount,
                         note: note.clone(),
                         optional,
+                        reference: agg.reference.clone(),
                     });
                 }
             }
@@ -916,7 +960,12 @@ pub fn parse_file_with_links(
     let (steps, sections, notes) =
         parse_sections_and_steps(&parsed_recipe, &content, &info, config, link_index);
 
-    let aggregated_ingredients = aggregate_ingredients(&parsed_recipe, &converter);
+    let aggregated_ingredients = aggregate_ingredients(
+        &parsed_recipe,
+        &converter,
+        Path::new(&info.recipe_file_path),
+        config,
+    );
     let aggregated_cookware = aggregate_cookware(&parsed_recipe);
 
     Ok(crate::types::Recipe {
@@ -1031,7 +1080,12 @@ fn format_note_run_text(run: &cooklang::model::TextRun) -> String {
     }
 }
 
-fn render_note_to_markdown(note: &cooklang::model::Note) -> String {
+fn render_note_to_markdown(
+    note: &cooklang::model::Note,
+    current_recipe_path: &Path,
+    current_output_path: &Path,
+    config: &crate::types::Config,
+) -> String {
     let mut out = String::new();
     let mut i = 0;
     while i < note.items.len() {
@@ -1041,10 +1095,15 @@ fn render_note_to_markdown(note: &cooklang::model::Note) -> String {
                 label.push_str(&format_note_run_text(&note.items[i]));
                 i += 1;
             }
-            if dest.contains(' ') {
-                out.push_str(&format!("[{label}](<{dest}>)"));
+            if let Some(safe_dest) = crate::enrichment::sanitize_and_rewrite_note_link(
+                dest,
+                current_recipe_path,
+                current_output_path,
+                config,
+            ) {
+                out.push_str(&crate::enrichment::format_markdown_link(&label, &safe_dest));
             } else {
-                out.push_str(&format!("[{label}]({dest})"));
+                out.push_str(&label);
             }
         } else {
             out.push_str(&format_note_run_text(&note.items[i]));
@@ -1052,6 +1111,48 @@ fn render_note_to_markdown(note: &cooklang::model::Note) -> String {
         }
     }
     out
+}
+
+fn extract_callout_headers(content: &str) -> Vec<Option<String>> {
+    use cooklang::parser::{BlockKind, Event, PullParser};
+    use cooklang::text::TextFragmentKind;
+
+    let mut headers = Vec::new();
+    let mut in_text_block = false;
+    let mut lines: Vec<String> = Vec::new();
+
+    for event in PullParser::new(content, cooklang::Extensions::all()) {
+        match event {
+            Event::Start(BlockKind::Text) => {
+                in_text_block = true;
+                lines.clear();
+            }
+            Event::Text(text) if in_text_block => {
+                let mut line = String::new();
+                for frag in text.fragments() {
+                    if !matches!(frag.kind(), TextFragmentKind::SoftBreak) {
+                        line.push_str(frag.text());
+                    }
+                }
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    lines.push(trimmed.to_string());
+                }
+            }
+            Event::End(BlockKind::Text) if in_text_block => {
+                in_text_block = false;
+                if lines.len() >= 2 && crate::document::has_callout_prefix(&lines[0]) {
+                    headers.push(Some(lines[0].clone()));
+                } else {
+                    headers.push(None);
+                }
+                lines.clear();
+            }
+            _ => {}
+        }
+    }
+
+    headers
 }
 
 fn parse_sections_and_steps(
@@ -1066,23 +1167,53 @@ fn parse_sections_and_steps(
     Vec<String>,
 ) {
     let step_comments = extract_step_comments(content);
+    let callout_headers = extract_callout_headers(content);
     let mut global_step_idx = 0usize;
+    let mut note_block_idx = 0usize;
     let mut steps = Vec::new();
     let mut sections = Vec::new();
     let mut notes = Vec::new();
+
+    let current_recipe_path = Path::new(&info.recipe_file_path);
+    let current_output_path = Path::new(&info.new_recipe_file_path);
 
     for section in &parsed_recipe.sections {
         let sec_name = section.name.clone().unwrap_or_default();
         let mut sec_steps = Vec::new();
         let mut sec_notes = Vec::new();
+        let mut sec_items = Vec::new();
+        let mut sec_step_num = 0usize;
         for item in &section.content {
             match item {
                 cooklang::model::Content::Text(note) => {
-                    let rendered = render_note_to_markdown(note);
+                    let header = callout_headers
+                        .get(note_block_idx)
+                        .and_then(Option::as_deref);
+                    note_block_idx += 1;
+                    let rendered = render_note_to_markdown(
+                        note,
+                        current_recipe_path,
+                        current_output_path,
+                        config,
+                    );
                     let trimmed = rendered.trim();
                     if !trimmed.is_empty() {
-                        sec_notes.push(trimmed.to_string());
-                        notes.push(trimmed.to_string());
+                        let final_note = if let Some(h) = header
+                            && let Some(after) = trimmed.strip_prefix(h)
+                            && let Some(rest) = after.strip_prefix(' ')
+                        {
+                            format!("{h}\n{rest}")
+                        } else {
+                            trimmed.to_string()
+                        };
+                        sec_notes.push(final_note.clone());
+                        notes.push(final_note.clone());
+                        sec_items.push(crate::types::SectionItem {
+                            kind: "note".to_string(),
+                            step_number: 0,
+                            step: None,
+                            note: final_note,
+                        });
                     }
                 }
                 cooklang::model::Content::Step(step) => {
@@ -1098,19 +1229,50 @@ fn parse_sections_and_steps(
                             }
                             cooklang::model::Item::Ingredient { index } => {
                                 if let Some(ing) = parsed_recipe.ingredients.get(*index) {
-                                    let display_name = ing.display_name();
-                                    if config.link_in_steps
+                                    let ing_name = if ing.reference.is_some() {
+                                        strip_cook_ext(&ing.name).to_string()
+                                    } else {
+                                        ing.name.clone()
+                                    };
+                                    let ref_path = ing
+                                        .reference
+                                        .as_ref()
+                                        .map(|r| r.path("/"))
+                                        .unwrap_or_default();
+                                    let display_name =
+                                        ing.alias.clone().unwrap_or_else(|| ing_name.clone());
+
+                                    if !ref_path.is_empty() {
+                                        if !is_inside_markdown_link(&directions)
+                                            && let Some(rel) =
+                                                crate::enrichment::resolve_recipe_reference_markdown_link(
+                                                    &ref_path,
+                                                    current_recipe_path,
+                                                    current_output_path,
+                                                    config,
+                                                )
+                                        {
+                                            directions.push_str(
+                                                &crate::enrichment::format_markdown_link(
+                                                    &display_name,
+                                                    &rel,
+                                                ),
+                                            );
+                                        } else {
+                                            directions.push_str(&display_name);
+                                        }
+                                    } else if config.link_in_steps
                                         && let Some(links) = link_index
                                         && !is_inside_markdown_link(&directions)
                                     {
                                         let linked = links.link_with_display(
-                                            &ing.name,
-                                            display_name.as_ref(),
-                                            Path::new(&info.new_recipe_file_path),
+                                            &ing_name,
+                                            &display_name,
+                                            current_output_path,
                                         );
                                         directions.push_str(&linked);
                                     } else {
-                                        directions.push_str(display_name.as_ref());
+                                        directions.push_str(&display_name);
                                     }
 
                                     let amount = if let Some(qty) = &ing.quantity {
@@ -1126,10 +1288,11 @@ fn parse_sections_and_steps(
                                     };
 
                                     ingredients.push(crate::types::Ingredient {
-                                        name: ing.name.clone(),
+                                        name: ing_name,
                                         amount,
                                         note: ing.note.clone().unwrap_or_default(),
                                         optional: ing.modifiers().is_optional(),
+                                        reference: ref_path,
                                     });
                                 }
                             }
@@ -1228,7 +1391,14 @@ fn parse_sections_and_steps(
                         cookware,
                         comments,
                     };
+                    sec_step_num += 1;
                     sec_steps.push(parsed_step.clone());
+                    sec_items.push(crate::types::SectionItem {
+                        kind: "step".to_string(),
+                        step_number: sec_step_num,
+                        step: Some(parsed_step.clone()),
+                        note: String::new(),
+                    });
                     steps.push(parsed_step);
                 }
             }
@@ -1238,6 +1408,7 @@ fn parse_sections_and_steps(
                 name: sec_name,
                 steps: sec_steps,
                 notes: sec_notes,
+                items: sec_items,
             });
         }
     }
@@ -2008,6 +2179,7 @@ Fold @butter{1/2%cup}(softened) with @onion{1}(diced) [- optional shallots -].
 > Use *italic*, **bold**, ***both***, [link](https://example.com), [**bold** link](https://example.com), and [Spinach pie](<./Spinach pie.cook>).\n\n\
 Add @?flour{1–2%cup} and @salt{=1%tsp} in #?skillet{1-2}.\n";
         fs::write(&recipe_path, content).unwrap();
+        fs::write(dir.0.join("Spinach pie.cook"), "Bake @spinach.\n").unwrap();
 
         let validation = validate_recipe_file(&recipe_path.to_string_lossy()).unwrap();
         assert!(
@@ -2016,12 +2188,17 @@ Add @?flour{1–2%cup} and @salt{=1%tsp} in #?skillet{1-2}.\n";
             validation.errors
         );
 
-        let parsed = parse_file(&recipe_path.to_string_lossy(), &default_config()).unwrap();
+        let cfg = Config {
+            recipe_search_root: dir.0.to_string_lossy().to_string(),
+            ignore_file: String::new(),
+            ..default_config()
+        };
+        let parsed = parse_file(&recipe_path.to_string_lossy(), &cfg).unwrap();
         assert_eq!(
             parsed.notes,
             vec![
                 "Plain note.",
-                "Use *italic*, **bold**, ***both***, [link](https://example.com), [**bold** link](https://example.com), and [Spinach pie](<./Spinach pie.cook>).",
+                "Use *italic*, **bold**, ***both***, [link](https://example.com), [**bold** link](https://example.com), and [Spinach pie](spinach-pie.md).",
             ]
         );
         assert_eq!(parsed.ingredients.len(), 2);
@@ -2375,5 +2552,102 @@ Serve in #ramekins{2-3}, #sheet pan{1—2}, and #mixing bowl{2}.\n",
         // Soft break collapses to space; LF & CRLF hard breaks become '\n'
         assert_eq!(parsed.steps[0].directions, "Line A Line B");
         assert_eq!(parsed.steps[1].directions, "Line 1\nLine 2\nLine 3");
+    }
+
+    #[test]
+    fn test_file_based_recipe_references_and_note_link_rewriting() {
+        let dir = TempDir::new("wave5_cook_refs_notes");
+        let cook = dir.0.join("cook");
+        let sauces = cook.join("sauces");
+        let mains = cook.join("mains");
+        fs::create_dir_all(&sauces).unwrap();
+        fs::create_dir_all(&mains).unwrap();
+
+        fs::write(sauces.join("Hollandaise.cook"), "Whisk @egg yolk{2}.\n").unwrap();
+        fs::write(sauces.join("Chimichurri.cook"), "Chop @parsley{1%cup}.\n").unwrap();
+        fs::write(cook.join("Spinach pie.cook"), "Bake @spinach{200%g}.\n").unwrap();
+        fs::write(dir.0.join("outside.cook"), "Secret @salt.\n").unwrap();
+
+        let benedict = mains.join("Eggs Benedict.cook");
+        fs::write(
+            &benedict,
+            concat!(
+                "== Assembly ==\n",
+                "> See [**Spinach** pie](<./Spinach pie.cook>), [External](https://example.com), and [Mail](mailto:chef@example.com).\n",
+                "\n",
+                "Spoon @./sauces/Hollandaise{150%g} and @?./sauces/Chimichurri{} over eggs.\n",
+                "\n",
+                "> Ignore [Bad JS](javascript:alert(1)), [Bad Data](data:text/plain,hi), [Bad File](file:///etc/passwd), [Proto Rel](//example.com), [Escape](../../outside.cook), and [Missing](./Nope.cook).\n",
+                "\n",
+                "Finish with @../sauces/Hollandaise{50%g} and @./sauces/Missing{1%tbsp}.\n",
+            ),
+        )
+        .unwrap();
+
+        let cfg = Config {
+            recipe_search_root: cook.to_string_lossy().to_string(),
+            ignore_file: String::new(),
+            ..Config::default()
+        };
+        let parsed = parse_file(&benedict.to_string_lossy(), &cfg).unwrap();
+
+        // Recipe references aggregated across ./ and ../ pointing to same file
+        let hollandaise = parsed
+            .ingredients
+            .iter()
+            .find(|i| i.name == "Hollandaise")
+            .expect("clean Hollandaise display name");
+        assert_eq!(hollandaise.reference, "./sauces/Hollandaise");
+        assert!((hollandaise.amount.quantity - 200.0).abs() < 1e-6);
+
+        let chimichurri = parsed
+            .ingredients
+            .iter()
+            .find(|i| i.name == "Chimichurri")
+            .expect("Chimichurri");
+        assert!(chimichurri.optional);
+        assert_eq!(chimichurri.reference, "./sauces/Chimichurri");
+
+        // Step directions link resolved refs even without link_in_steps; missing stays plain
+        assert!(
+            parsed.steps[0]
+                .directions
+                .contains("[Hollandaise](../sauces/hollandaise.md)"),
+            "step0: {}",
+            parsed.steps[0].directions
+        );
+        assert!(
+            parsed.steps[0]
+                .directions
+                .contains("[Chimichurri](../sauces/chimichurri.md)"),
+            "step0: {}",
+            parsed.steps[0].directions
+        );
+        assert!(
+            parsed.steps[1].directions.contains("and Missing."),
+            "step1: {}",
+            parsed.steps[1].directions
+        );
+
+        // Safe note links rewritten/kept; unsafe/escaping/missing stripped to plain label
+        assert_eq!(
+            parsed.notes[0],
+            "See [**Spinach** pie](../spinach-pie.md), [External](https://example.com), and [Mail](mailto:chef@example.com)."
+        );
+        assert_eq!(
+            parsed.notes[1],
+            "Ignore Bad JS, Bad Data, Bad File, Proto Rel, Escape, and Missing."
+        );
+
+        // Section.items preserves exact interleaved order and 1-based step numbering
+        assert_eq!(parsed.sections.len(), 1);
+        let items = &parsed.sections[0].items;
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[0].kind, "note");
+        assert_eq!(items[1].kind, "step");
+        assert_eq!(items[1].step_number, 1);
+        assert_eq!(items[2].kind, "note");
+        assert_eq!(items[3].kind, "step");
+        assert_eq!(items[3].step_number, 2);
     }
 }
