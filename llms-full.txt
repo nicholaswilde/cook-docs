@@ -150,7 +150,8 @@ Precedence order (highest to lowest): **CLI Flags** > **Environment Variables (`
 | `--weights-file <PATH>` | `COOK_DOCS_WEIGHTS_FILE` | `weights_file` | `""` | YAML/TOML/JSON ingredient density table for `toGrams` (supports `exclude`, `exclude_small_units`, `exclude_small_units_except`) |
 | `--link-dirs <DIRS>` | `COOK_DOCS_LINK_DIRS` | `link_dirs` | `[]` | Comma-separated recipe subdirs eligible for `linkRecipe` cross-linking |
 | `--link-in-steps` | `COOK_DOCS_LINK_IN_STEPS` | `link_in_steps` | `false` | Cross-link AST `@ingredient` spans inside step directions |
-| N/A | N/A | `ingredient_aliases` | `{}` | Canonical recipe name/slug -> alias lists for `linkRecipe` and `link_in_steps` |
+| N/A | N/A | `ingredient_aliases` | `{}` | Canonical recipe name/slug -> alias lists for `linkRecipe` and `link_in_steps` (aliases inherit canonical emoji; doctor rule `unresolved_ingredient_alias`) |
+| N/A | `COOK_DOCS_CANONICAL_ALIAS_TEXT` | `canonical_alias_text` | `false` | Render canonical recipe title as link text for aliased ingredients |
 | N/A | N/A | `category_tags` | `{}` | Category path -> default tag lists (`Info.DefaultTags` / `Info.Tags`) |
 | `--required-metadata <KEYS>` | `COOK_DOCS_REQUIRED_METADATA` | `required_metadata` | `[]` | Required metadata keys for `doctor --check-recipes` |
 | `--ignored-ingredients-file <PATH>` | `COOK_DOCS_IGNORED_INGREDIENTS_FILE` | `ignored_ingredients_file` | `""` | Ingredients warned on when tagged with `@` in `doctor` |

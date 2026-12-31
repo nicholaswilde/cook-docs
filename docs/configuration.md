@@ -33,6 +33,7 @@ Here is a list of the supported parameters:
 | --link-dirs strings             | COOK_DOCS_LINK_DIRS          | link_dirs        | `[]`               | comma-separated recipe subdirectories eligible for `linkRecipe` cross-linking                    |
 | --link-in-steps / --no-link-in-steps | COOK_DOCS_LINK_IN_STEPS | link_in_steps    | false              | cross-link matching `@ingredient` AST spans (`--no-link-in-steps` overrides config/env)          |
 | N/A                             | N/A                          | ingredient_aliases | `{}`             | canonical recipe name/slug -> alias lists used by `linkRecipe` and `link_in_steps`               |
+| N/A                             | COOK_DOCS_CANONICAL_ALIAS_TEXT | canonical_alias_text | false          | render canonical recipe title as link text for aliased ingredients                               |
 | N/A                             | N/A                          | category_tags    | `{}`               | mapping of relative category directory paths to default tag lists (`Info.DefaultTags`/`Info.Tags`) |
 | N/A                             | N/A                          | metadata_aliases | built-in groups    | extra canonical metadata key aliases merged with built-in `serves`/`total_time`/`prep_time`/`cook_time` |
 | --required-metadata strings     | COOK_DOCS_REQUIRED_METADATA  | required_metadata | `[]`              | comma-separated metadata keys required by `cook-docs doctor --check-recipes`                     |
@@ -238,11 +239,12 @@ desserts = ["dessert"]
 
 ## Ingredient Cross-Link Aliases (`ingredient_aliases`)
 
-Map canonical recipe names or slugs to alias lists so `linkRecipe` and `link_in_steps` link ingredient synonyms without external post-processing. Real recipe filenames always take precedence over aliases, self-links are still excluded, and unknown canonical targets are ignored:
+Map canonical recipe names or slugs to alias lists so `linkRecipe` and `link_in_steps` link ingredient synonyms without external post-processing. Real recipe filenames always take precedence over aliases, self-links are still excluded, and unknown canonical targets create no links (`cook-docs doctor` warns with rule `unresolved_ingredient_alias`). Aliases without their own ingredient emoji inherit the canonical recipe's emoji. Set `canonical_alias_text = true` to render the canonical recipe title as link text (e.g. `@shrimp paste{}` -> `[Vegetarian Terasi](../sauces/vegetarian-terasi.md)`):
 
 ```toml title=".cookdocs.toml"
 link_dirs = ["sauces"]
 link_in_steps = true
+canonical_alias_text = false
 
 [ingredient_aliases]
 "vegetarian terasi" = ["terasi", "shrimp paste", "belacan"]

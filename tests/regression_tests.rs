@@ -4481,3 +4481,105 @@ nav = [
         "stdout:\n{doc_nav_stdout}"
     );
 }
+
+#[test]
+fn regression_wave3_ingredient_alias_doctor_emoji_and_canonical_text() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+
+    let dir = TempDir::new("wave3_alias_cli");
+    let cook = dir.path().join("cook");
+    let docs = dir.path().join("docs");
+    fs::create_dir_all(cook.join("sauces")).unwrap();
+    fs::create_dir_all(cook.join("mains")).unwrap();
+    fs::write(
+        cook.join("sauces/Vegetarian Terasi.cook"),
+        "Mix @miso{1%tbsp}.\n",
+    )
+    .unwrap();
+    fs::write(
+        cook.join("mains/Nasi Goreng.cook"),
+        "Fry @shrimp paste{1%tsp}.\n",
+    )
+    .unwrap();
+
+    let cfg_path = dir.path().join(".cookdocs.toml");
+    fs::write(
+        &cfg_path,
+        "\
+link_dirs = [\"sauces\"]
+link_in_steps = true
+canonical_alias_text = true
+
+[emoji]
+ingredients = { \"🦐\" = [\"vegetarian terasi\"] }
+
+[ingredient_aliases]
+\"vegetarian terasi\" = [\"shrimp paste\"]
+\"vegan terasi\" = [\"belacan\"]
+",
+    )
+    .unwrap();
+
+    // Doctor flags typo'd canonical key
+    let doc = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-C",
+            &cfg_path.to_string_lossy(),
+            "-c",
+            "cook",
+            "doctor",
+            "--json",
+        ],
+        &[],
+    );
+    let doc_json: serde_json::Value = serde_json::from_slice(&doc.stdout).unwrap();
+    assert!(
+        doc_json["checks"].as_array().unwrap().iter().any(|c| {
+            c["category"] == "ingredient_aliases"
+                && c["details"]["rule"] == "unresolved_ingredient_alias"
+                && c["details"]["canonical"] == "vegan terasi"
+        }),
+        "{doc_json}"
+    );
+
+    // Render: canonical display text in ingredient list + steps, emoji fallback for alias
+    fs::write(
+        cook.join("mains/custom.gotmpl"),
+        "{{ range .Ingredients }}{{ emoji \"ingredient\" .Name }} {{ linkRecipe .Name }}\n{{ end }}{{ range .Steps }}{{ .Directions }}\n{{ end }}",
+    )
+    .unwrap();
+    let out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-C",
+            &cfg_path.to_string_lossy(),
+            "-c",
+            &cook.to_string_lossy(),
+            "-o",
+            &docs.to_string_lossy(),
+            "-t",
+            "custom.gotmpl",
+            &cook.join("mains/Nasi Goreng.cook").to_string_lossy(),
+        ],
+        &[],
+    );
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let md = fs::read_to_string(docs.join("mains/nasi-goreng.md")).unwrap();
+    assert!(
+        md.contains("🦐 [Vegetarian Terasi](../sauces/vegetarian-terasi.md)"),
+        "md:\n{md}"
+    );
+    assert!(
+        md.contains("Fry [Vegetarian Terasi](../sauces/vegetarian-terasi.md)."),
+        "md:\n{md}"
+    );
+}

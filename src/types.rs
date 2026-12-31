@@ -249,6 +249,15 @@ pub struct Config {
     )]
     pub ingredient_aliases: BTreeMap<String, Vec<String>>,
     #[serde(
+        rename = "CanonicalAliasText",
+        alias = "canonical-alias-text",
+        alias = "canonical_alias_text",
+        alias = "canonicalAliasText",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub canonical_alias_text: bool,
+    #[serde(
         rename = "CategoryTags",
         alias = "category-tags",
         alias = "category_tags",
@@ -363,6 +372,7 @@ impl Default for Config {
             link_dirs: Vec::new(),
             link_in_steps: false,
             ingredient_aliases: BTreeMap::new(),
+            canonical_alias_text: false,
             category_tags: BTreeMap::new(),
             required_metadata: Vec::new(),
             ignored_ingredients_file: String::new(),

@@ -287,6 +287,18 @@ impl EmojiTable {
         if let Some(inline) = &config.emoji {
             table.merge_value(inline)?;
         }
+        // Aliases without their own ingredient emoji inherit the canonical recipe's emoji.
+        for (canonical, aliases) in &config.ingredient_aliases {
+            let Some(emoji) = table.lookup_ingredient(canonical).map(str::to_string) else {
+                continue;
+            };
+            for alias in aliases {
+                let norm = normalize_text(alias);
+                if !norm.is_empty() && table.lookup_ingredient(alias).is_none() {
+                    table.ingredients.insert(norm, emoji.clone());
+                }
+            }
+        }
         Ok(table)
     }
 
@@ -997,6 +1009,12 @@ fn dir_prefix_priority(rel_dir: &Path, link_dirs: &[String]) -> Option<usize> {
 #[derive(Debug, Clone, Default)]
 pub struct RecipeLinkIndex {
     entries: HashMap<String, PathBuf>,
+    /// Output path -> canonical recipe title (for `canonical_alias_text`).
+    titles: HashMap<PathBuf, String>,
+    /// Lookup keys registered via `[ingredient_aliases]` (not real recipe names/slugs).
+    alias_keys: HashSet<String>,
+    canonical_text: bool,
+    unresolved: Vec<String>,
 }
 
 impl RecipeLinkIndex {
@@ -1035,6 +1053,7 @@ impl RecipeLinkIndex {
         ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
 
         let mut entries = HashMap::new();
+        let mut titles = HashMap::new();
         for (_, recipe_path) in ranked {
             let recipe_str = recipe_path.to_string_lossy();
             let recipe_name = crate::cook::get_recipe_name(&recipe_str);
@@ -1044,6 +1063,9 @@ impl RecipeLinkIndex {
             let recipe_slug = crate::cook::slugify_filename(&recipe_name);
             let output_path = crate::cook::get_new_recipe_path(&recipe_str, &recipe_name, config);
 
+            titles
+                .entry(output_path.clone())
+                .or_insert_with(|| recipe_name.clone());
             let norm_name = normalize_text(&recipe_name);
             if !norm_name.is_empty() {
                 entries
@@ -1061,37 +1083,39 @@ impl RecipeLinkIndex {
             }
         }
 
-        let mut index = Self { entries };
+        let mut index = Self {
+            entries,
+            titles,
+            canonical_text: config.canonical_alias_text,
+            ..Self::default()
+        };
         for (canonical, aliases) in &config.ingredient_aliases {
-            let Some(target) = index.lookup(canonical).map(Path::to_path_buf) else {
+            let Some(target) = index.lookup(canonical).map(|(_, p)| p.to_path_buf()) else {
+                index.unresolved.push(canonical.clone());
                 continue;
             };
             for alias in aliases {
-                let norm_alias = normalize_text(alias);
-                if !norm_alias.is_empty() {
-                    index
-                        .entries
-                        .entry(norm_alias)
-                        .or_insert_with(|| target.clone());
-                }
                 let alias_slug = crate::cook::slugify_filename(alias);
-                if !alias_slug.is_empty() {
-                    index
-                        .entries
-                        .entry(alias_slug.clone())
-                        .or_insert_with(|| target.clone());
-                    let spaced = alias_slug.replace('-', " ");
-                    if !spaced.is_empty() {
-                        index
-                            .entries
-                            .entry(spaced)
-                            .or_insert_with(|| target.clone());
+                let keys = [
+                    normalize_text(alias),
+                    alias_slug.clone(),
+                    alias_slug.replace('-', " "),
+                ];
+                for key in keys {
+                    if !key.is_empty() && !index.entries.contains_key(&key) {
+                        index.entries.insert(key.clone(), target.clone());
+                        index.alias_keys.insert(key);
                     }
                 }
             }
         }
 
         index
+    }
+
+    /// Canonical `[ingredient_aliases]` keys that resolve to no recipe in `link_dirs`.
+    pub fn unresolved_aliases(&self) -> &[String] {
+        &self.unresolved
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1118,21 +1142,30 @@ impl RecipeLinkIndex {
         {
             return display_text.to_string();
         }
-        let target = self.lookup(lookup_name);
-        match target.and_then(|p| relative_markdown_path(current_output_path, p)) {
-            Some(rel) => format!("[{display_text}]({rel})"),
-            None => display_text.to_string(),
-        }
+        let Some((key, target)) = self.lookup(lookup_name) else {
+            return display_text.to_string();
+        };
+        let Some(rel) = relative_markdown_path(current_output_path, target) else {
+            return display_text.to_string();
+        };
+        let text = if self.canonical_text && self.alias_keys.contains(key) {
+            self.titles
+                .get(target)
+                .map(String::as_str)
+                .unwrap_or(display_text)
+        } else {
+            display_text
+        };
+        format!("[{text}]({rel})")
     }
 
-    fn lookup(&self, name: &str) -> Option<&Path> {
+    fn lookup(&self, name: &str) -> Option<(&str, &Path)> {
         for cand in lookup_candidates(name) {
-            if let Some(path) = self.entries.get(&cand) {
-                return Some(path.as_path());
-            }
             let slug = crate::cook::slugify_filename(&cand);
-            if let Some(path) = self.entries.get(&slug) {
-                return Some(path.as_path());
+            for key in [cand, slug] {
+                if let Some((k, path)) = self.entries.get_key_value(&key) {
+                    return Some((k.as_str(), path.as_path()));
+                }
             }
         }
         None
@@ -1895,5 +1928,68 @@ weights:
         assert_eq!(index.link("terasi", &terasi_out), "terasi");
         // Unknown canonical target creates no broken link
         assert_eq!(index.link("ghost", &main_out), "ghost");
+    }
+
+    #[test]
+    fn test_wave3_ingredient_alias_unresolved_emoji_fallback_and_canonical_text() {
+        let dir = TempDir::new("wave3_alias_extras");
+        let sauces = dir.0.join("sauces");
+        let mains = dir.0.join("mains");
+        fs::create_dir_all(&sauces).unwrap();
+        fs::create_dir_all(&mains).unwrap();
+        fs::write(
+            sauces.join("Vegetarian Terasi.cook"),
+            "Mix @miso{1%tbsp}.\n",
+        )
+        .unwrap();
+
+        let mut cfg = Config {
+            ignore_file: String::new(),
+            recipe_search_root: dir.0.to_string_lossy().to_string(),
+            link_dirs: vec!["sauces".to_string()],
+            emoji: Some(serde_json::json!({
+                "ingredients": { "🦐": ["vegetarian terasi"], "🧂": ["belacan"] }
+            })),
+            ..Config::default()
+        };
+        cfg.ingredient_aliases.insert(
+            "vegetarian terasi".to_string(),
+            vec!["shrimp paste".to_string(), "belacan".to_string()],
+        );
+        cfg.ingredient_aliases
+            .insert("typo-sauce".to_string(), vec!["ghost".to_string()]);
+
+        // 1. Unresolved canonical keys are reported
+        let index = RecipeLinkIndex::build(&cfg);
+        assert_eq!(index.unresolved_aliases(), &["typo-sauce".to_string()]);
+
+        // 2. Alias without emoji inherits canonical emoji; explicit alias emoji wins
+        let emoji = EmojiTable::load(&cfg).unwrap();
+        assert_eq!(emoji.lookup_ingredient("shrimp paste"), Some("🦐"));
+        assert_eq!(emoji.lookup_ingredient("belacan"), Some("🧂"));
+        assert_eq!(emoji.lookup_ingredient("ghost"), None);
+
+        // 3. Default keeps alias text; canonical_alias_text renders canonical recipe title
+        let main_out = mains.join("nasi-goreng.md");
+        assert_eq!(
+            index.link("shrimp paste", &main_out),
+            "[shrimp paste](../sauces/vegetarian-terasi.md)"
+        );
+        cfg.canonical_alias_text = true;
+        let canon = RecipeLinkIndex::build(&cfg);
+        assert_eq!(
+            canon.link("shrimp paste", &main_out),
+            "[Vegetarian Terasi](../sauces/vegetarian-terasi.md)"
+        );
+        // Real recipe names keep their own display text
+        assert_eq!(
+            canon.link("vegetarian terasi", &main_out),
+            "[vegetarian terasi](../sauces/vegetarian-terasi.md)"
+        );
+        // Self-links stay plain alias text
+        assert_eq!(
+            canon.link("shrimp paste", &sauces.join("vegetarian-terasi.md")),
+            "shrimp paste"
+        );
     }
 }

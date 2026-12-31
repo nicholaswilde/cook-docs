@@ -545,6 +545,12 @@ struct ConfigFile {
     )]
     pub ingredient_aliases: Option<std::collections::BTreeMap<String, Vec<String>>>,
     #[serde(
+        alias = "canonical-alias-text",
+        alias = "canonical_alias_text",
+        alias = "canonicalAliasText"
+    )]
+    pub canonical_alias_text: Option<bool>,
+    #[serde(
         alias = "category-tags",
         alias = "category_tags",
         alias = "categoryTags",
@@ -780,6 +786,9 @@ pub fn reload_config_from_file(base: &Config, path: &Path) -> Result<Config, Str
     }
     if let Some(val) = cf.ingredient_aliases {
         cfg.ingredient_aliases = val;
+    }
+    if let Some(val) = cf.canonical_alias_text {
+        cfg.canonical_alias_text = val;
     }
     if let Some(val) = cf.category_tags {
         cfg.category_tags = val;
@@ -1161,6 +1170,9 @@ where
         if let Some(val) = config_file.ingredient_aliases {
             config.ingredient_aliases = val;
         }
+        if let Some(val) = config_file.canonical_alias_text {
+            config.canonical_alias_text = val;
+        }
         if let Some(val) = config_file.category_tags {
             config.category_tags = val;
         }
@@ -1294,6 +1306,12 @@ where
     if let Some(val) = env_get("COOK_DOCS_LINK_IN_STEPS") {
         match parse_bool_env("COOK_DOCS_LINK_IN_STEPS", &val) {
             Ok(b) => config.link_in_steps = b,
+            Err(e) => return (resolved_path, Err(e)),
+        }
+    }
+    if let Some(val) = env_get("COOK_DOCS_CANONICAL_ALIAS_TEXT") {
+        match parse_bool_env("COOK_DOCS_CANONICAL_ALIAS_TEXT", &val) {
+            Ok(b) => config.canonical_alias_text = b,
             Err(e) => return (resolved_path, Err(e)),
         }
     }

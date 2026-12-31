@@ -135,9 +135,16 @@
 
 # Optional ingredient synonym/alias mappings for canonical recipe cross-linking
 # (used by both linkRecipe and link_in_steps; keys match recipe names or slugs).
+# Aliases without their own ingredient emoji inherit the canonical recipe's emoji;
+# `cook-docs doctor` warns (rule: unresolved_ingredient_alias) when a key matches no recipe in link_dirs.
 # [ingredient_aliases]
 # "vegetarian terasi" = ["terasi", "shrimp paste", "belacan"]
 # "cashew-crema" = ["cashew cream"]
+
+# Render the canonical recipe title as link text for aliased ingredients
+# (e.g. @shrimp paste{} -> [Vegetarian Terasi](...)) instead of the alias text.
+# Env: COOK_DOCS_CANONICAL_ALIAS_TEXT
+# canonical_alias_text = false
 
 # Optional metadata keys required by `cook-docs doctor --check-recipes`.
 # CLI: --required-metadata <KEYS> (comma-separated) | Env: COOK_DOCS_REQUIRED_METADATA

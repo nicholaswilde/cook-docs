@@ -226,6 +226,7 @@ pub fn run_doctor_with_options(
 
             let emoji_table = check_emoji_config(config, &mut checks);
             check_weights_file(&config.weights_file, &mut checks);
+            check_ingredient_aliases(config, &mut checks);
             let ignored_ingredients = check_ignored_ingredients_config(config, &mut checks);
             check_convert_images(&config.convert_images, &mut checks);
             check_optimize_png(config.optimize_png, &mut checks);
@@ -278,6 +279,41 @@ pub fn run_doctor_with_options(
     }
 
     DoctorReport::with_options(checks, options.strict, &options.strict_only)
+}
+
+fn check_ingredient_aliases(config: &Config, checks: &mut Vec<DoctorCheck>) {
+    if config.ingredient_aliases.is_empty() {
+        return;
+    }
+    let index = crate::enrichment::RecipeLinkIndex::build(config);
+    let unresolved = index.unresolved_aliases();
+    if unresolved.is_empty() {
+        checks.push(DoctorCheck {
+            category: "ingredient_aliases".into(),
+            severity: CheckSeverity::Ok,
+            message: format!(
+                "Ingredient aliases valid ({} canonical recipe(s) resolved)",
+                config.ingredient_aliases.len()
+            ),
+            path: None,
+            details: None,
+        });
+        return;
+    }
+    for canonical in unresolved {
+        checks.push(DoctorCheck {
+            category: "ingredient_aliases".into(),
+            severity: CheckSeverity::Warning,
+            message: format!(
+                "Canonical ingredient alias '{canonical}' does not resolve to any recipe in link_dirs"
+            ),
+            path: None,
+            details: Some(serde_json::json!({
+                "rule": "unresolved_ingredient_alias",
+                "canonical": canonical,
+            })),
+        });
+    }
 }
 
 fn check_emoji_config(
@@ -2703,6 +2739,87 @@ nav = [
                     && c.message.contains("Nav integrity valid:")
             }),
             "expected [OK] nav summary check with nav_ignore: {rep_unbacked:#?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_wave3_doctor_warns_on_unresolved_ingredient_alias() {
+        let dir = std::env::temp_dir().join(format!(
+            "cook_docs_doctor_wave3_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sauces")).unwrap();
+        fs::write(
+            dir.join("sauces/Vegetarian Terasi.cook"),
+            "Mix @miso{1%tbsp}.\n",
+        )
+        .unwrap();
+
+        let mut cfg = Config {
+            recipe_search_root: dir.to_string_lossy().to_string(),
+            link_dirs: vec!["sauces".to_string()],
+            ..Config::default()
+        };
+        cfg.ingredient_aliases
+            .insert("vegetarian terasi".to_string(), vec!["terasi".to_string()]);
+
+        let rep_ok = run_doctor_with_options(None, &Ok(cfg.clone()), DoctorOptions::default());
+        assert!(
+            rep_ok
+                .checks
+                .iter()
+                .any(|c| c.category == "ingredient_aliases" && c.severity == CheckSeverity::Ok),
+            "{rep_ok:#?}"
+        );
+
+        cfg.ingredient_aliases
+            .insert("vegan terasi".to_string(), vec!["belacan".to_string()]);
+        let rep_warn = run_doctor_with_options(
+            None,
+            &Ok(cfg.clone()),
+            DoctorOptions {
+                strict: true,
+                ..DoctorOptions::default()
+            },
+        );
+        assert!(!rep_warn.healthy, "{rep_warn:#?}");
+        assert!(
+            rep_warn
+                .checks
+                .iter()
+                .any(|c| c.category == "ingredient_aliases"
+                    && c.severity == CheckSeverity::Warning
+                    && c.details
+                        .as_ref()
+                        .is_some_and(|d| d["rule"] == "unresolved_ingredient_alias"
+                            && d["canonical"] == "vegan terasi")),
+            "{rep_warn:#?}"
+        );
+
+        // Rule is suppressible via --ignore-rule
+        let rep_ignored = run_doctor_with_options(
+            None,
+            &Ok(cfg),
+            DoctorOptions {
+                strict: true,
+                ignore_rules: vec!["unresolved_ingredient_alias".to_string()],
+                ..DoctorOptions::default()
+            },
+        );
+        assert!(
+            !rep_ignored
+                .checks
+                .iter()
+                .any(|c| c.category == "ingredient_aliases"
+                    && c.severity == CheckSeverity::Warning),
+            "{rep_ignored:#?}"
         );
 
         let _ = fs::remove_dir_all(&dir);
