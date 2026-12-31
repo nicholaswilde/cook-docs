@@ -337,7 +337,21 @@ fn sum_timers(args: &[Value]) -> Result<Value, FuncError> {
     let res = if sum > 1440.0 {
         format!("{:.2} days", sum / 1440.0)
     } else if sum > 60.0 {
-        format!("{:.2} hours", sum / 60.0)
+        // #133: human-readable "X hours Y minutes" instead of decimal hours
+        let total_mins = sum.round() as i64;
+        let (hours, mins) = (total_mins / 60, total_mins % 60);
+        let plural = |n: i64, unit: &str| {
+            if n == 1 {
+                format!("1 {unit}")
+            } else {
+                format!("{n} {unit}s")
+            }
+        };
+        if mins == 0 {
+            plural(hours, "hour")
+        } else {
+            format!("{} {}", plural(hours, "hour"), plural(mins, "minute"))
+        }
     } else if sum > 0.0 && sum < 1.0 {
         let secs = (sum * 60.0).round() as i64;
         if secs == 1 {
@@ -2271,7 +2285,7 @@ mod tests {
         );
         assert_eq!(
             sum_timers(&[Value::Array(vec![make_step(2.0, "hours")])]).unwrap(),
-            Value::String("2.00 hours".to_string())
+            Value::String("2 hours".to_string())
         );
         assert_eq!(
             sum_timers(&[Value::Array(vec![
@@ -2289,7 +2303,7 @@ mod tests {
                 make_step(30.0, "sec"),
             ])])
             .unwrap(),
-            Value::String("1.26 hours".to_string())
+            Value::String("1 hour 16 minutes".to_string())
         );
         assert_eq!(
             sum_timers(&[Value::Array(vec![
@@ -2297,7 +2311,7 @@ mod tests {
                 make_step(2.0, "hrs"),
             ])])
             .unwrap(),
-            Value::String("3.00 hours".to_string())
+            Value::String("3 hours".to_string())
         );
         assert_eq!(
             sum_timers(&[Value::Array(vec![make_step(2.0, "DAYS")])]).unwrap(),
@@ -2306,6 +2320,23 @@ mod tests {
         assert_eq!(
             sum_timers(&[Value::Array(vec![make_step(30.0, "seconds")])]).unwrap(),
             Value::String("30 seconds".to_string())
+        );
+        // #133: mixed hour + minute ranges (upper bounds 2 h + 30 min)
+        assert_eq!(
+            sum_timers(&[Value::Array(vec![
+                make_step(2.0, "hours"),
+                make_step(30.0, "minutes"),
+            ])])
+            .unwrap(),
+            Value::String("2 hours 30 minutes".to_string())
+        );
+        assert_eq!(
+            sum_timers(&[Value::Array(vec![
+                make_step(1.0, "hour"),
+                make_step(1.0, "minute"),
+            ])])
+            .unwrap(),
+            Value::String("1 hour 1 minute".to_string())
         );
         assert_eq!(
             sum_timers(&[Value::Array(vec![make_step(1.0, "s")])]).unwrap(),
@@ -2439,7 +2470,7 @@ mod tests {
         assert!(out_md.contains("- salt\n"));
         assert!(!out_md.contains("some salt"));
         assert!(out_md.contains("- bowl\n"));
-        assert!(out_md.contains("1.25 hours"));
+        assert!(out_md.contains("1 hour 15 minutes"));
         assert!(out_md.contains("<https://example.com/recipe>"));
 
         let mut custom_recipe = sample_recipe(&dir.0, false, false);

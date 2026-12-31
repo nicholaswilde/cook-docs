@@ -3206,9 +3206,9 @@ fn regression_wave3_timers_metadata_images_ingredients_and_cookware() {
         !timers_md.contains("0.333333"),
         "raw fraction float leaked:\n{timers_md}"
     );
-    // 10 + 20 + 0.5 + 10 + 60 + 5 = 105.5 min = 1.76 hours
+    // 10 + 20 + 0.5 + 10 + 60 + 5 = 105.5 min ≈ 1 hour 46 minutes
     assert!(
-        timers_md.contains("1.76 hours"),
+        timers_md.contains("1 hour 46 minutes"),
         "expected summed total time in:\n{timers_md}"
     );
 
