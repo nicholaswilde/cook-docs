@@ -133,7 +133,7 @@ cook-docs --nav-file ./zensical.toml nav prune --json
 cook-docs -c ./cook -o ./docs --nav-file ./zensical.toml nav sync --prune
 ```
 
-`cook-docs` locates the most specific matching category or subcategory list (matching existing leaf paths first, then section names, then parent categories), cleans up stale entries when recipes move across sections, optionally removes broken local links with `--prune-nav` (or standalone `nav prune`), deduplicates repeated entries (`nav dedupe`), sorts leaves alphabetically, and preserves comments and unrelated configuration sections.
+`cook-docs` locates the most specific matching category or subcategory list (matching existing leaf paths first, then section names, then parent categories), cleans up stale entries when recipes move across sections, optionally removes broken local links with `--prune-nav` (or standalone `nav prune`), deduplicates repeated entries (`nav dedupe`), sorts leaves alphabetically, and preserves comments and unrelated configuration sections. Standalone `nav sync` skips `.cook` files without a rendered Markdown file in `docs_dir`, preserves curated display titles when `rel_path` matches, and never replaces an existing working `rel_path` on disk with a nonexistent derived path.
 
 ## :stethoscope: Doctor Diagnostics
 

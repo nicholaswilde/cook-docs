@@ -4157,3 +4157,149 @@ link_in_steps = true
         "self alias stays plain text:\n{self_md}"
     );
 }
+
+#[test]
+fn regression_wave1_nav_sync_skips_uncompiled_and_preserves_titles_and_valid_paths() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+
+    let dir = TempDir::new("wave1_nav_sync_safety");
+    let cook = dir.path().join("cook");
+    let docs = dir.path().join("docs");
+    fs::create_dir_all(cook.join("main")).unwrap();
+    fs::create_dir_all(cook.join("desserts/cake")).unwrap();
+    fs::create_dir_all(cook.join("breads")).unwrap();
+    fs::create_dir_all(docs.join("main")).unwrap();
+    fs::create_dir_all(docs.join("desserts/cake")).unwrap();
+    fs::create_dir_all(docs.join("breads")).unwrap();
+
+    fs::write(cook.join("main/Real Dish.cook"), "Cook @salt{1%tsp}.\n").unwrap();
+    fs::write(
+        cook.join("main/Uncompiled Dish.cook"),
+        "Cook @pepper{1%tsp}.\n",
+    )
+    .unwrap();
+    fs::write(
+        cook.join("desserts/cake/Oma's Spekkoek.cook"),
+        "Bake @butter{1%cup}.\n",
+    )
+    .unwrap();
+    fs::write(
+        cook.join("breads/Big and Bubbly Focaccia.cook"),
+        "Bake @flour{500%g}.\n",
+    )
+    .unwrap();
+
+    fs::write(docs.join("main/real-dish.md"), "# Real Dish\n").unwrap();
+    fs::write(
+        docs.join("desserts/cake/omas-spekkoek.md"),
+        "# Oma's Spekkoek\n",
+    )
+    .unwrap();
+    fs::write(
+        docs.join("breads/big-and-bubbly-focaccia.md"),
+        "# Big & Bubbly Focaccia\n",
+    )
+    .unwrap();
+
+    let nav_path = dir.path().join("zensical.toml");
+    fs::write(
+        &nav_path,
+        r#"[project]
+site_name = "Recipes"
+docs_dir = "docs"
+
+[[project.nav]]
+Main = [
+  { "Ghost" = "main/ghost.md" },
+]
+
+[[project.nav]]
+Desserts = [
+  { "Oma's Spekkoek" = "desserts/cake/omas-spekkoek.md" },
+]
+
+[[project.nav]]
+Breads = [
+  { "Big & Bubbly Focaccia" = "breads/big-and-bubbly-focaccia.md" },
+]
+"#,
+    )
+    .unwrap();
+
+    let sync_out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            "cook",
+            "-o",
+            "docs",
+            "--nav-file",
+            "zensical.toml",
+            "nav",
+            "sync",
+            "--prune",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        sync_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&sync_out.stderr)
+    );
+
+    let nav_content = fs::read_to_string(&nav_path).unwrap();
+    assert!(
+        nav_content.contains("main/real-dish.md"),
+        "nav_content:\n{nav_content}"
+    );
+    assert!(
+        !nav_content.contains("main/uncompiled-dish.md")
+            && !nav_content.contains("Uncompiled Dish"),
+        "uncompiled dish should not be inserted:\n{nav_content}"
+    );
+    assert!(
+        !nav_content.contains("main/ghost.md"),
+        "ghost should be pruned:\n{nav_content}"
+    );
+    assert!(
+        nav_content.contains("desserts/cake/omas-spekkoek.md")
+            && !nav_content.contains("oma's-spekkoek.md"),
+        "working path should be preserved:\n{nav_content}"
+    );
+    assert!(
+        nav_content.contains(r#""Big & Bubbly Focaccia""#),
+        "curated title should be preserved:\n{nav_content}"
+    );
+
+    let audit_out = run_cli(
+        bin,
+        Some(dir.path()),
+        &[
+            "-c",
+            "cook",
+            "-o",
+            "docs",
+            "--nav-file",
+            "zensical.toml",
+            "nav",
+            "audit",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        audit_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&audit_out.stderr)
+    );
+    let audit_json: serde_json::Value = serde_json::from_slice(&audit_out.stdout).unwrap();
+    assert_eq!(audit_json["healthy"], true, "audit_json: {audit_json}");
+    assert!(
+        audit_json["broken_entries"].as_array().unwrap().is_empty(),
+        "audit_json: {audit_json}"
+    );
+}
