@@ -1320,9 +1320,63 @@ pub fn resolve_recipe_reference_markdown_link(
     relative_markdown_path(&effective_current_out, &target_out)
 }
 
+fn resolve_relative_markdown_link(
+    raw_ref: &str,
+    current_output_path: &Path,
+    config: &Config,
+) -> Option<String> {
+    let normalized = raw_ref.trim().replace('\\', "/");
+    if normalized.is_empty()
+        || normalized.contains('\0')
+        || normalized.starts_with('/')
+        || normalized.starts_with("//")
+        || extract_uri_scheme(&normalized).is_some()
+    {
+        return None;
+    }
+    let decoded = percent_decode(&normalized);
+    if decoded.is_empty()
+        || decoded.contains('\0')
+        || decoded.starts_with('/')
+        || decoded.starts_with("//")
+        || extract_uri_scheme(&decoded).is_some()
+    {
+        return None;
+    }
+    let rel_path = Path::new(&decoded);
+    if rel_path.is_absolute()
+        || !rel_path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+    {
+        return None;
+    }
+
+    let output_root = if config.output_dir.is_empty() {
+        crate::resolve_search_root(&config.recipe_search_root)
+    } else {
+        PathBuf::from(&config.output_dir)
+    };
+    let canon_root = output_root.canonicalize().ok()?;
+
+    let parent = current_output_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."));
+    let candidate = normalize_for_relpath(&parent.join(rel_path));
+    if !candidate.is_file() {
+        return None;
+    }
+    let canon_target = candidate.canonicalize().ok()?;
+    if !canon_target.starts_with(&canon_root) {
+        return None;
+    }
+    relative_markdown_path(current_output_path, &canon_target)
+}
+
 /// Sanitize and rewrite a note link destination per Cooklang Proposal 0022.
-/// Keeps `http:`, `https:`, and `mailto:` links; rewrites safe relative recipe paths inside
-/// `recipe_search_root` to `.md` links; returns `None` for unsafe or unresolvable destinations.
+/// Keeps `http:`, `https:`, `mailto:`, and non-empty same-page `#fragment` links; rewrites safe
+/// relative recipe paths inside `recipe_search_root` and preserves existing relative `.md` links
+/// inside the output root; returns `None` for unsafe or unresolvable destinations.
 pub fn sanitize_and_rewrite_note_link(
     dest: &str,
     current_recipe_path: &Path,
@@ -1346,31 +1400,20 @@ pub fn sanitize_and_rewrite_note_link(
     };
     if path_part.is_empty() {
         return fragment
-            .filter(|f| !f.is_empty())
-            .map(|_| trimmed.to_string());
+            .map(str::trim)
+            .filter(|f| !f.is_empty() && !f.contains('\0'))
+            .map(|f| format!("#{f}"));
     }
     if path_part.starts_with('/') {
         return None;
     }
-    let rel = if let Some(md_rel) = resolve_recipe_reference_markdown_link(
+    let rel = resolve_recipe_reference_markdown_link(
         path_part,
         current_recipe_path,
         current_output_path,
         config,
-    ) {
-        md_rel
-    } else if Path::new(path_part)
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-        && !path_part.contains("..")
-        && current_output_path
-            .parent()
-            .is_some_and(|dir| dir.join(path_part).is_file())
-    {
-        path_part.to_string()
-    } else {
-        return None;
-    };
+    )
+    .or_else(|| resolve_relative_markdown_link(path_part, current_output_path, config))?;
     match fragment {
         Some(frag) if !frag.is_empty() => Some(format!("{rel}#{frag}")),
         _ => Some(rel),
@@ -2483,7 +2526,7 @@ weights:
         let out_dir = dir.0.join("docs");
         let cfg_out = Config {
             output_dir: out_dir.to_string_lossy().to_string(),
-            ..cfg
+            ..cfg.clone()
         };
         let benedict_docs_out = out_dir.join("mains").join("eggs-benedict.md");
         assert_eq!(
@@ -2494,6 +2537,128 @@ weights:
                 &cfg_out
             ),
             Some("../sauces/hollandaise.md".to_string())
+        );
+
+        // Same-page #fragment links preserved when non-empty; empty fragments rejected
+        assert_eq!(
+            sanitize_and_rewrite_note_link(
+                "#instructions",
+                &benedict,
+                &benedict_docs_out,
+                &cfg_out
+            ),
+            Some("#instructions".to_string())
+        );
+        assert_eq!(
+            sanitize_and_rewrite_note_link("#  steps ", &benedict, &benedict_docs_out, &cfg_out),
+            Some("#steps".to_string())
+        );
+        for empty_frag in ["#", "#   "] {
+            assert_eq!(
+                sanitize_and_rewrite_note_link(empty_frag, &benedict, &benedict_docs_out, &cfg_out),
+                None,
+                "expected None for {empty_frag:?}"
+            );
+        }
+
+        // Existing relative .md links inside output_dir preserved & normalized
+        let out_sauces = out_dir.join("sauces");
+        fs::create_dir_all(&out_sauces).unwrap();
+        fs::write(out_sauces.join("tofu-mayonnaise.md"), "# Tofu Mayo\n").unwrap();
+        fs::write(out_sauces.join("tofu mayo.md"), "# Tofu Mayo\n").unwrap();
+        fs::write(out_sauces.join("notes.txt"), "not markdown\n").unwrap();
+        let outside_md = dir.0.join("outside.md");
+        fs::write(&outside_md, "# Outside\n").unwrap();
+        let mayo_docs_out = out_sauces.join("mayo.md");
+
+        assert_eq!(
+            sanitize_and_rewrite_note_link(
+                "tofu-mayonnaise.md",
+                &benedict,
+                &mayo_docs_out,
+                &cfg_out
+            ),
+            Some("tofu-mayonnaise.md".to_string())
+        );
+        assert_eq!(
+            sanitize_and_rewrite_note_link(
+                "./tofu-mayonnaise.md",
+                &benedict,
+                &mayo_docs_out,
+                &cfg_out
+            ),
+            Some("tofu-mayonnaise.md".to_string())
+        );
+        assert_eq!(
+            sanitize_and_rewrite_note_link(
+                "./tofu-mayonnaise.md#notes",
+                &benedict,
+                &mayo_docs_out,
+                &cfg_out
+            ),
+            Some("tofu-mayonnaise.md#notes".to_string())
+        );
+        assert_eq!(
+            sanitize_and_rewrite_note_link("./tofu%20mayo.md", &benedict, &mayo_docs_out, &cfg_out),
+            Some("tofu mayo.md".to_string())
+        );
+        // Valid sibling-dir ../ link resolves even when current output dir doesn't exist yet
+        assert_eq!(
+            sanitize_and_rewrite_note_link(
+                "../sauces/tofu-mayonnaise.md",
+                &benedict,
+                &benedict_docs_out,
+                &cfg_out
+            ),
+            Some("../sauces/tofu-mayonnaise.md".to_string())
+        );
+        assert_eq!(
+            sanitize_and_rewrite_note_link(
+                "../sauces/tofu-mayonnaise.md#vegan",
+                &benedict,
+                &benedict_docs_out,
+                &cfg_out
+            ),
+            Some("../sauces/tofu-mayonnaise.md#vegan".to_string())
+        );
+
+        for bad_md in [
+            "./missing.md",
+            "../../outside.md",
+            "%2e%2e/%2e%2e/outside.md",
+            "/abs/path.md",
+            "C:\\abs\\path.md",
+            "\\\\server\\share\\a.md",
+            "./notes.txt",
+        ] {
+            assert_eq!(
+                sanitize_and_rewrite_note_link(bad_md, &benedict, &mayo_docs_out, &cfg_out),
+                None,
+                "expected None for {bad_md:?}"
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let escape_link = out_sauces.join("escape.md");
+            symlink(&outside_md, &escape_link).unwrap();
+            assert_eq!(
+                sanitize_and_rewrite_note_link("./escape.md", &benedict, &mayo_docs_out, &cfg_out),
+                None
+            );
+        }
+
+        // Empty output_dir falls back to recipe_search_root containment
+        let search_root = crate::resolve_search_root(&cfg.recipe_search_root);
+        fs::write(
+            search_root.join("sauces").join("existing.md"),
+            "# Existing\n",
+        )
+        .unwrap();
+        assert_eq!(
+            sanitize_and_rewrite_note_link("../sauces/existing.md", &benedict, &benedict_out, &cfg),
+            Some("../sauces/existing.md".to_string())
         );
     }
 }
