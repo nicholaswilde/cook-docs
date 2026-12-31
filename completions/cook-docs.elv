@@ -278,6 +278,7 @@ set edit:completion:arg-completer[cook-docs] = {|@words|
             cand --help 'Print help'
         }
         &'cook-docs;nav'= {
+            cand --docs-dir 'Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)'
             cand -C 'path to configuration file (TOML, YAML, or JSON)'
             cand --config 'path to configuration file (TOML, YAML, or JSON)'
             cand --jobs 'maximum concurrent worker threads for rendering recipes'
@@ -335,6 +336,7 @@ set edit:completion:arg-completer[cook-docs] = {|@words|
             cand --ignore-rule 'Comma-separated nav rules to ignore (nav_broken,nav_duplicate,nav_missing,nav_unbacked)'
             cand --strict-only 'Comma-separated nav rules whose warnings fail health (nav_duplicate,nav_missing,nav_unbacked)'
             cand --ignore-unbacked 'Comma-separated glob patterns to ignore when scanning unbacked docs (merged with nav_ignore)'
+            cand --docs-dir 'Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)'
             cand -C 'path to configuration file (TOML, YAML, or JSON)'
             cand --config 'path to configuration file (TOML, YAML, or JSON)'
             cand --jobs 'maximum concurrent worker threads for rendering recipes'
@@ -386,6 +388,7 @@ set edit:completion:arg-completer[cook-docs] = {|@words|
             cand --help 'Print help'
         }
         &'cook-docs;nav;prune'= {
+            cand --docs-dir 'Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)'
             cand -C 'path to configuration file (TOML, YAML, or JSON)'
             cand --config 'path to configuration file (TOML, YAML, or JSON)'
             cand --jobs 'maximum concurrent worker threads for rendering recipes'
@@ -413,6 +416,7 @@ set edit:completion:arg-completer[cook-docs] = {|@words|
             cand --required-metadata 'comma-separated metadata keys required by doctor --check-recipes (e.g. source,serves)'
             cand --ignored-ingredients-file 'optional YAML/TOML/JSON list of ingredients that should not be tagged with ''@'' (checked by doctor --check-recipes)'
             cand --nav-file 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into'
+            cand --include-index 'Also prune broken index.md landing-page entries (preserved by default)'
             cand --json 'Emit machine-readable JSON output'
             cand -d 'don''t actually render any markdown files just print to stdout passed'
             cand --dry-run 'don''t actually render any markdown files just print to stdout passed'
@@ -435,6 +439,7 @@ set edit:completion:arg-completer[cook-docs] = {|@words|
             cand --help 'Print help'
         }
         &'cook-docs;nav;dedupe'= {
+            cand --docs-dir 'Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)'
             cand -C 'path to configuration file (TOML, YAML, or JSON)'
             cand --config 'path to configuration file (TOML, YAML, or JSON)'
             cand --jobs 'maximum concurrent worker threads for rendering recipes'
@@ -484,6 +489,7 @@ set edit:completion:arg-completer[cook-docs] = {|@words|
             cand --help 'Print help'
         }
         &'cook-docs;nav;sync'= {
+            cand --docs-dir 'Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)'
             cand -C 'path to configuration file (TOML, YAML, or JSON)'
             cand --config 'path to configuration file (TOML, YAML, or JSON)'
             cand --jobs 'maximum concurrent worker threads for rendering recipes'
@@ -512,6 +518,7 @@ set edit:completion:arg-completer[cook-docs] = {|@words|
             cand --ignored-ingredients-file 'optional YAML/TOML/JSON list of ingredients that should not be tagged with ''@'' (checked by doctor --check-recipes)'
             cand --nav-file 'optional Zensical (zensical.toml) or MkDocs (mkdocs.yml) nav file to sync rendered recipes into'
             cand --prune 'Also prune broken local Markdown entries during sync'
+            cand --include-index 'Also prune broken index.md landing-page entries when pruning'
             cand --json 'Emit machine-readable JSON output'
             cand -d 'don''t actually render any markdown files just print to stdout passed'
             cand --dry-run 'don''t actually render any markdown files just print to stdout passed'

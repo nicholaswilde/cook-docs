@@ -48,7 +48,15 @@ fn sync_rendered_recipes_to_nav(rendered: &[types::Recipe], config: &types::Conf
         return;
     }
     let nav_path = Path::new(config.nav_file.trim());
-    match nav::sync_nav_file_with_options(nav_path, rendered, config.dry_run, config.prune_nav) {
+    let output_dir_override =
+        (!config.output_dir.trim().is_empty()).then(|| Path::new(config.output_dir.trim()));
+    match nav::sync_nav_file_with_docs_root(
+        nav_path,
+        rendered,
+        config.dry_run,
+        config.prune_nav,
+        output_dir_override,
+    ) {
         Ok(report) => {
             for entry in &report.unmatched {
                 log::warn!(
@@ -69,15 +77,35 @@ fn sync_rendered_recipes_to_nav(rendered: &[types::Recipe], config: &types::Conf
                         change.section
                     );
                 }
-            } else if report.modified {
-                for change in &report.changes {
-                    log::info!(
-                        "Nav ({}): {} \"{}\" = \"{}\" in {}",
+                for preserved in &report.preserved_broken {
+                    println!(
+                        "[dry-run] nav ({}): preserved broken index \"{}\" = \"{}\" in {} (pass --include-index with nav prune/sync to remove)",
                         nav_path.display(),
-                        change.kind.verb(),
-                        change.title,
-                        change.rel_path,
-                        change.section
+                        preserved.title,
+                        preserved.rel_path,
+                        preserved.section
+                    );
+                }
+            } else {
+                if report.modified {
+                    for change in &report.changes {
+                        log::info!(
+                            "Nav ({}): {} \"{}\" = \"{}\" in {}",
+                            nav_path.display(),
+                            change.kind.verb(),
+                            change.title,
+                            change.rel_path,
+                            change.section
+                        );
+                    }
+                }
+                for preserved in &report.preserved_broken {
+                    log::info!(
+                        "Nav ({}): preserved broken index \"{}\" = \"{}\" in {}",
+                        nav_path.display(),
+                        preserved.title,
+                        preserved.rel_path,
+                        preserved.section
                     );
                 }
             }

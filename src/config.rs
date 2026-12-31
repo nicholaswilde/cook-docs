@@ -18,10 +18,13 @@ pub enum NavSubcommand {
         strict_only: Vec<String>,
         ignore_unbacked: Vec<String>,
     },
-    Prune,
+    Prune {
+        include_index: bool,
+    },
     Dedupe,
     Sync {
         prune: bool,
+        include_index: bool,
     },
 }
 
@@ -357,6 +360,13 @@ pub fn build_cli() -> Command {
                         .action(ArgAction::SetTrue)
                         .help("Emit machine-readable JSON output"),
                 )
+                .arg(
+                    Arg::new("nav-docs-dir")
+                        .long("docs-dir")
+                        .global(true)
+                        .value_name("PATH")
+                        .help("Explicit documentation root directory for nav subcommands (overrides -o/output_dir and nav_file docs_dir)"),
+                )
                 .subcommand(
                     Command::new("audit")
                         .about("Audit nav_file for broken, duplicate, missing, or unbacked entries")
@@ -396,7 +406,13 @@ pub fn build_cli() -> Command {
                 )
                 .subcommand(
                     Command::new("prune")
-                        .about("Remove broken local Markdown entries from nav_file"),
+                        .about("Remove broken local Markdown entries from nav_file")
+                        .arg(
+                            Arg::new("nav-prune-include-index")
+                                .long("include-index")
+                                .action(ArgAction::SetTrue)
+                                .help("Also prune broken index.md landing-page entries (preserved by default)"),
+                        ),
                 )
                 .subcommand(
                     Command::new("dedupe")
@@ -410,6 +426,12 @@ pub fn build_cli() -> Command {
                                 .long("prune")
                                 .action(ArgAction::SetTrue)
                                 .help("Also prune broken local Markdown entries during sync"),
+                        )
+                        .arg(
+                            Arg::new("nav-sync-include-index")
+                                .long("include-index")
+                                .action(ArgAction::SetTrue)
+                                .help("Also prune broken index.md landing-page entries when pruning"),
                         ),
                 ),
         )
@@ -953,10 +975,13 @@ where
                     "Empty --ignore-unbacked value",
                 )?,
             },
-            Some(("prune", _)) => NavSubcommand::Prune,
+            Some(("prune", m)) => NavSubcommand::Prune {
+                include_index: m.get_flag("nav-prune-include-index"),
+            },
             Some(("dedupe", _)) => NavSubcommand::Dedupe,
             Some(("sync", m)) => NavSubcommand::Sync {
                 prune: m.get_flag("nav-sync-prune"),
+                include_index: m.get_flag("nav-sync-include-index"),
             },
             _ => {
                 return Err(
@@ -966,10 +991,18 @@ where
             }
         };
         let (_, config_result) = resolve_config_with_source(&matches, config_paths, env_get);
+        let mut config = config_result?;
+        if let Some(docs_dir) = sub_matches.get_one::<String>("nav-docs-dir") {
+            let trimmed = docs_dir.trim();
+            if trimmed.is_empty() {
+                return Err("Empty --docs-dir value: expected a directory path".to_string());
+            }
+            config.output_dir = trimmed.to_string();
+        }
         return Ok(CliAction::Nav {
             action,
             json,
-            config: config_result?,
+            config,
         });
     }
     if let Some(("self-update", sub_matches)) = matches.subcommand() {
@@ -3108,7 +3141,9 @@ jpeg = "webp"
                     "nav",
                     "prune",
                 ],
-                NavSubcommand::Prune,
+                NavSubcommand::Prune {
+                    include_index: false,
+                },
                 false,
                 true,
             ),
@@ -3134,7 +3169,10 @@ jpeg = "webp"
                     "sync",
                     "--prune",
                 ],
-                NavSubcommand::Sync { prune: true },
+                NavSubcommand::Sync {
+                    prune: true,
+                    include_index: false,
+                },
                 false,
                 false,
             ),
@@ -3248,6 +3286,121 @@ jpeg = "webp"
             ),
             other => panic!("expected Nav audit action, got {other:?}"),
         }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_wave1_nav_docs_dir_and_include_index_flags() {
+        let dir = std::env::temp_dir().join(format!(
+            "cook_docs_wave1_nav_cfg_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let cfg_file = dir.join(".cookdocs.toml");
+        fs::write(&cfg_file, "output_dir = \"from_cfg\"\n").unwrap();
+
+        // --docs-dir overrides config file, env, and -o (placed before and after sub-subcommand)
+        for argv in [
+            vec![
+                "cook-docs",
+                "-C",
+                cfg_file.to_str().unwrap(),
+                "-o",
+                "from_cli_o",
+                "--nav-file",
+                "zensical.toml",
+                "nav",
+                "--docs-dir",
+                "from_docs_dir",
+                "audit",
+            ],
+            vec![
+                "cook-docs",
+                "-C",
+                cfg_file.to_str().unwrap(),
+                "-o",
+                "from_cli_o",
+                "--nav-file",
+                "zensical.toml",
+                "nav",
+                "prune",
+                "--docs-dir",
+                "from_docs_dir",
+                "--include-index",
+            ],
+            vec![
+                "cook-docs",
+                "-C",
+                cfg_file.to_str().unwrap(),
+                "-o",
+                "from_cli_o",
+                "--nav-file",
+                "zensical.toml",
+                "nav",
+                "dedupe",
+                "--docs-dir",
+                "from_docs_dir",
+            ],
+            vec![
+                "cook-docs",
+                "-C",
+                cfg_file.to_str().unwrap(),
+                "-o",
+                "from_cli_o",
+                "--nav-file",
+                "zensical.toml",
+                "nav",
+                "sync",
+                "--prune",
+                "--include-index",
+                "--docs-dir",
+                "from_docs_dir",
+            ],
+        ] {
+            match load_action_with(&argv, &[], |k| {
+                (k == "COOK_DOCS_OUTPUT_DIR").then(|| "from_env".to_string())
+            })
+            .unwrap()
+            {
+                CliAction::Nav { action, config, .. } => {
+                    assert_eq!(config.output_dir, "from_docs_dir", "{argv:?}");
+                    match action {
+                        NavSubcommand::Prune { include_index } => assert!(include_index),
+                        NavSubcommand::Sync {
+                            prune,
+                            include_index,
+                        } => {
+                            assert!(prune);
+                            assert!(include_index);
+                        }
+                        NavSubcommand::Audit { .. } | NavSubcommand::Dedupe => {}
+                    }
+                }
+                other => panic!("expected Nav action for {argv:?}, got {other:?}"),
+            }
+        }
+
+        // Empty --docs-dir returns error
+        let err = load_action_with(
+            &[
+                "cook-docs",
+                "--nav-file",
+                "zensical.toml",
+                "nav",
+                "audit",
+                "--docs-dir",
+                "   ",
+            ],
+            &[],
+            |_| None,
+        )
+        .unwrap_err();
+        assert!(err.contains("--docs-dir"), "err: {err}");
 
         let _ = fs::remove_dir_all(&dir);
     }

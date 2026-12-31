@@ -60,6 +60,8 @@ pub struct NavChange {
 pub struct NavSyncReport {
     pub changes: Vec<NavChange>,
     pub unmatched: Vec<NavEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preserved_broken: Vec<NavEntryLocation>,
     pub modified: bool,
 }
 
@@ -124,6 +126,11 @@ fn is_external_url(rel_path: &str) -> bool {
     lc.starts_with("http://") || lc.starts_with("https://")
 }
 
+fn docs_root_override(output_dir: &str) -> Option<&Path> {
+    let trimmed = output_dir.trim();
+    (!trimmed.is_empty()).then(|| Path::new(trimmed))
+}
+
 /// Resolve the documentation root directory relative to `nav_file` and optional `docs_dir` hint.
 pub fn resolve_nav_docs_root(nav_file: &Path, docs_dir_hint: Option<&str>) -> PathBuf {
     let nav_dir = nav_file
@@ -141,17 +148,31 @@ pub fn resolve_nav_docs_root(nav_file: &Path, docs_dir_hint: Option<&str>) -> Pa
     }
 }
 
-fn resolve_docs_root(nav_file: &Path, docs_dir_hint: Option<&str>) -> PathBuf {
-    resolve_nav_docs_root(nav_file, docs_dir_hint)
+/// Resolve the documentation root directory, honoring an explicit `output_dir` override when present.
+pub fn resolve_nav_docs_root_with_override(
+    nav_file: &Path,
+    docs_dir_hint: Option<&str>,
+    docs_root_override: Option<&Path>,
+) -> PathBuf {
+    match docs_root_override {
+        Some(root) => root.to_path_buf(),
+        None => resolve_nav_docs_root(nav_file, docs_dir_hint),
+    }
 }
 
-/// Derive deduplicated expected nav entries from discovered `.cook` recipe paths.
+/// Derive deduplicated expected nav entries from discovered `.cook` recipe paths
+/// whose rendered Markdown file exists in the effective documentation root.
 pub fn expected_nav_entries(
     recipes: &[PathBuf],
     config: &crate::types::Config,
     nav_file: &Path,
 ) -> Vec<NavEntry> {
     let docs_dir_hint = read_nav_docs_dir(nav_file);
+    let docs_root = resolve_nav_docs_root_with_override(
+        nav_file,
+        docs_dir_hint.as_deref(),
+        docs_root_override(&config.output_dir),
+    );
     let mut seen_paths = HashSet::new();
     let mut entries = Vec::with_capacity(recipes.len());
     for p in recipes {
@@ -168,6 +189,7 @@ pub fn expected_nav_entries(
         );
         if !entry.title.is_empty()
             && !entry.rel_path.is_empty()
+            && docs_root.join(&entry.rel_path).exists()
             && seen_paths.insert(entry.rel_path.to_ascii_lowercase())
         {
             entries.push(entry);
@@ -193,6 +215,20 @@ pub fn sync_nav_file_with_options(
     dry_run: bool,
     prune_nav: bool,
 ) -> Result<NavSyncReport, String> {
+    let override_root = recipes
+        .first()
+        .and_then(|r| docs_root_override(&r.config.output_dir));
+    sync_nav_file_with_docs_root(nav_file, recipes, dry_run, prune_nav, override_root)
+}
+
+/// Sync rendered recipes into a nav file using an optional explicit documentation root override.
+pub fn sync_nav_file_with_docs_root(
+    nav_file: &Path,
+    recipes: &[Recipe],
+    dry_run: bool,
+    prune_nav: bool,
+    docs_root_override: Option<&Path>,
+) -> Result<NavSyncReport, String> {
     if recipes.is_empty() && !prune_nav {
         return Ok(NavSyncReport::default());
     }
@@ -208,7 +244,7 @@ pub fn sync_nav_file_with_options(
             entries.push(entry);
         }
     }
-    sync_nav_entries(nav_file, &entries, dry_run, prune_nav)
+    sync_nav_entries_with_docs_root(nav_file, &entries, dry_run, prune_nav, docs_root_override)
 }
 
 /// Sync pre-derived `NavEntry` items into a nav file with optional broken-entry pruning.
@@ -217,6 +253,36 @@ pub fn sync_nav_entries(
     entries: &[NavEntry],
     dry_run: bool,
     prune_nav: bool,
+) -> Result<NavSyncReport, String> {
+    sync_nav_entries_with_docs_root(nav_file, entries, dry_run, prune_nav, None)
+}
+
+/// Sync pre-derived `NavEntry` items into a nav file using an optional explicit documentation root override.
+pub fn sync_nav_entries_with_docs_root(
+    nav_file: &Path,
+    entries: &[NavEntry],
+    dry_run: bool,
+    prune_nav: bool,
+    docs_root_override: Option<&Path>,
+) -> Result<NavSyncReport, String> {
+    sync_nav_entries_with_options(
+        nav_file,
+        entries,
+        dry_run,
+        prune_nav,
+        false,
+        docs_root_override,
+    )
+}
+
+/// Sync pre-derived `NavEntry` items into a nav file with full prune and docs-root options.
+pub fn sync_nav_entries_with_options(
+    nav_file: &Path,
+    entries: &[NavEntry],
+    dry_run: bool,
+    prune_nav: bool,
+    prune_index: bool,
+    docs_root_override: Option<&Path>,
 ) -> Result<NavSyncReport, String> {
     if entries.is_empty() && !prune_nav {
         return Ok(NavSyncReport::default());
@@ -230,15 +296,24 @@ pub fn sync_nav_entries(
         NavFormat::Toml => extract_toml_docs_dir(&content),
         NavFormat::Yaml => extract_yaml_docs_dir(&content),
     };
-    let docs_root = resolve_docs_root(nav_file, docs_dir_hint.as_deref());
+    let docs_root =
+        resolve_nav_docs_root_with_override(nav_file, docs_dir_hint.as_deref(), docs_root_override);
 
     let (updated, report) = match format {
-        NavFormat::Toml => {
-            sync_toml_nav_str_with_options(&content, entries, Some(&docs_root), prune_nav)?
-        }
-        NavFormat::Yaml => {
-            sync_yaml_nav_str_with_options(&content, entries, Some(&docs_root), prune_nav)?
-        }
+        NavFormat::Toml => sync_toml_nav_str_with_prune_options(
+            &content,
+            entries,
+            Some(&docs_root),
+            prune_nav,
+            prune_index,
+        )?,
+        NavFormat::Yaml => sync_yaml_nav_str_with_prune_options(
+            &content,
+            entries,
+            Some(&docs_root),
+            prune_nav,
+            prune_index,
+        )?,
     };
 
     if !dry_run && report.modified {
@@ -251,7 +326,33 @@ pub fn sync_nav_entries(
 
 /// Remove broken local Markdown links from a nav file without requiring a recipe render pass.
 pub fn prune_nav_file(nav_file: &Path, dry_run: bool) -> Result<NavSyncReport, String> {
-    sync_nav_entries(nav_file, &[], dry_run, true)
+    prune_nav_file_with_docs_root(nav_file, dry_run, None)
+}
+
+/// Remove broken local Markdown links from a nav file using an optional explicit documentation root override.
+pub fn prune_nav_file_with_docs_root(
+    nav_file: &Path,
+    dry_run: bool,
+    docs_root_override: Option<&Path>,
+) -> Result<NavSyncReport, String> {
+    prune_nav_file_with_options(nav_file, dry_run, false, docs_root_override)
+}
+
+/// Remove broken local Markdown links from a nav file with optional `index.md` pruning and docs-root override.
+pub fn prune_nav_file_with_options(
+    nav_file: &Path,
+    dry_run: bool,
+    prune_index: bool,
+    docs_root_override: Option<&Path>,
+) -> Result<NavSyncReport, String> {
+    sync_nav_entries_with_options(
+        nav_file,
+        &[],
+        dry_run,
+        true,
+        prune_index,
+        docs_root_override,
+    )
 }
 
 /// Remove duplicate nav entries (duplicate paths across all sections or duplicate titles within a section).
@@ -283,7 +384,11 @@ pub fn derive_nav_entry_from_paths(
     docs_dir_hint: Option<&str>,
 ) -> NavEntry {
     let out_resolved = resolve_path_best_effort(output_path);
-    let docs_root = resolve_docs_root(nav_file, docs_dir_hint);
+    let docs_root = resolve_nav_docs_root_with_override(
+        nav_file,
+        docs_dir_hint,
+        docs_root_override(output_dir),
+    );
 
     let rel_from_docs = strip_resolved_prefix(&out_resolved, &docs_root);
     let rel_from_output = if !output_dir.trim().is_empty() {
@@ -341,6 +446,24 @@ pub fn audit_nav_file_with_ignore(
     unbacked_scan_dir: Option<&Path>,
     ignore_globs: &[String],
 ) -> Result<NavAuditReport, String> {
+    audit_nav_file_with_root(
+        nav_file,
+        expected_entries,
+        None,
+        unbacked_scan_dir,
+        ignore_globs,
+    )
+}
+
+/// Audit a nav file with an optional explicit documentation root override, unbacked-doc scanning,
+/// and glob ignore patterns.
+pub fn audit_nav_file_with_root(
+    nav_file: &Path,
+    expected_entries: &[NavEntry],
+    docs_root_override: Option<&Path>,
+    unbacked_scan_dir: Option<&Path>,
+    ignore_globs: &[String],
+) -> Result<NavAuditReport, String> {
     let format = detect_nav_format(nav_file)?;
     let content = fs::read_to_string(nav_file)
         .map_err(|e| format!("Could not read nav file '{}': {}", nav_file.display(), e))?;
@@ -348,7 +471,8 @@ pub fn audit_nav_file_with_ignore(
         NavFormat::Toml => extract_toml_docs_dir(&content),
         NavFormat::Yaml => extract_yaml_docs_dir(&content),
     };
-    let docs_root = resolve_docs_root(nav_file, docs_dir_hint.as_deref());
+    let docs_root =
+        resolve_nav_docs_root_with_override(nav_file, docs_dir_hint.as_deref(), docs_root_override);
 
     let (sections_count, leaves) = match format {
         NavFormat::Toml => {
@@ -542,19 +666,11 @@ pub fn derive_nav_entry(recipe: &Recipe, nav_file: &Path, docs_dir_hint: Option<
     let title = recipe.info.recipe_name.trim().to_string();
     let out_resolved = resolve_path_best_effort(Path::new(&recipe.info.new_recipe_file_path));
 
-    let nav_dir = nav_file
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let docs_dir_name = docs_dir_hint
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("docs");
-    let docs_root = if Path::new(docs_dir_name).is_absolute() {
-        PathBuf::from(docs_dir_name)
-    } else {
-        nav_dir.join(docs_dir_name)
-    };
+    let docs_root = resolve_nav_docs_root_with_override(
+        nav_file,
+        docs_dir_hint,
+        docs_root_override(&recipe.config.output_dir),
+    );
 
     let rel_from_docs = strip_resolved_prefix(&out_resolved, &docs_root);
     let rel_from_output = if !recipe.config.output_dir.trim().is_empty() {
@@ -1139,6 +1255,56 @@ fn build_toml_leaf_table(title: &str, rel_path: &str, elem_indent: &str) -> toml
     val
 }
 
+// ponytail: Latin + combining-mark fold table covers culinary diacritics without adding a
+// collation crate; swap for `icu_collator` if locale-specific non-Latin sorting is needed.
+fn nav_sort_key(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    for ch in title.chars().flat_map(char::to_lowercase) {
+        match ch {
+            '\u{0300}'..='\u{036F}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{20D0}'..='\u{20FF}'
+            | '\u{FE20}'..='\u{FE2F}' => {}
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' | 'ǎ' | 'ȁ' | 'ȃ' | 'ȧ' | 'ạ'
+            | 'ả' | 'ấ' | 'ầ' | 'ẩ' | 'ẫ' | 'ậ' | 'ắ' | 'ằ' | 'ẳ' | 'ẵ' | 'ặ' => {
+                out.push('a')
+            }
+            'æ' => out.push_str("ae"),
+            'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => out.push('c'),
+            'ď' | 'đ' | 'ð' => out.push('d'),
+            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' | 'ȅ' | 'ȇ' | 'ẹ' | 'ẻ' | 'ẽ'
+            | 'ế' | 'ề' | 'ể' | 'ễ' | 'ệ' => out.push('e'),
+            'ĝ' | 'ğ' | 'ġ' | 'ģ' => out.push('g'),
+            'ĥ' | 'ħ' => out.push('h'),
+            'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' | 'ǐ' | 'ȉ' | 'ȋ' | 'ỉ' | 'ị' => {
+                out.push('i')
+            }
+            'ĵ' => out.push('j'),
+            'ķ' => out.push('k'),
+            'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => out.push('l'),
+            'ñ' | 'ń' | 'ņ' | 'ň' | 'ŉ' => out.push('n'),
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' | 'ơ' | 'ǒ' | 'ȍ' | 'ȏ' | 'ọ'
+            | 'ỏ' | 'ố' | 'ồ' | 'ổ' | 'ỗ' | 'ộ' | 'ớ' | 'ờ' | 'ở' | 'ỡ' | 'ợ' => {
+                out.push('o')
+            }
+            'œ' => out.push_str("oe"),
+            'ŕ' | 'ŗ' | 'ř' => out.push('r'),
+            'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => out.push('s'),
+            'ß' => out.push_str("ss"),
+            'ţ' | 'ť' | 'ŧ' | 'ț' => out.push('t'),
+            'þ' => out.push_str("th"),
+            'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' | 'ư' | 'ǔ' | 'ȕ' | 'ȗ'
+            | 'ụ' | 'ủ' | 'ứ' | 'ừ' | 'ử' | 'ữ' | 'ự' => out.push('u'),
+            'ŵ' => out.push('w'),
+            'ý' | 'ÿ' | 'ŷ' | 'ỳ' | 'ỵ' | 'ỷ' | 'ỹ' => out.push('y'),
+            'ź' | 'ż' | 'ž' => out.push('z'),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 struct TomlLeafItem {
     title: String,
     rel_path: String,
@@ -1174,7 +1340,6 @@ fn apply_entries_to_toml_array(
 
     let mut pinned: Vec<toml_edit::Value> = Vec::new();
     let mut leaves: Vec<TomlLeafItem> = Vec::new();
-    let mut original_leaf_order: Vec<(String, String)> = Vec::new();
     let mut saw_change = false;
 
     for val in arr.iter() {
@@ -1183,7 +1348,6 @@ fn apply_entries_to_toml_array(
                 pinned.push(val.clone());
                 continue;
             }
-            original_leaf_order.push((title.clone(), rel_path.clone()));
             let title_lc = title.to_ascii_lowercase();
             let path_lc = rel_path.to_ascii_lowercase();
             let dup = leaves.iter().any(|existing| {
@@ -1290,21 +1454,18 @@ fn apply_entries_to_toml_array(
         }
     }
 
-    leaves.sort_by(|a, b| {
-        a.title
-            .to_lowercase()
-            .cmp(&b.title.to_lowercase())
-            .then_with(|| a.title.cmp(&b.title))
-            .then_with(|| a.rel_path.cmp(&b.rel_path))
-    });
-
-    let new_leaf_order: Vec<(String, String)> = leaves
-        .iter()
-        .map(|l| (l.title.clone(), l.rel_path.clone()))
-        .collect();
-    if !saw_change && new_leaf_order == original_leaf_order {
+    if !saw_change {
         return false;
     }
+
+    leaves.sort_by_cached_key(|l| {
+        (
+            nav_sort_key(&l.title),
+            l.title.to_lowercase(),
+            l.title.clone(),
+            l.rel_path.clone(),
+        )
+    });
 
     arr.clear();
     for val in pinned {
@@ -1431,29 +1592,38 @@ fn should_preserve_existing_path(
 struct PruneTarget<'a> {
     docs_root: Option<&'a Path>,
     prune_broken: bool,
+    prune_index: bool,
 }
 
-fn should_remove_stale_or_broken(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PruneDecision {
+    Keep,
+    Remove,
+    PreserveBrokenIndex,
+}
+
+fn classify_prune_entry(
     title: &str,
     rel_path: &str,
     is_target_section: bool,
     target_entries: &[NavEntry],
     all_synced_paths_lc: &HashSet<String>,
     prune: PruneTarget<'_>,
-) -> bool {
-    if is_external_url(rel_path) || is_index_page(rel_path) {
-        return false;
+) -> PruneDecision {
+    if is_external_url(rel_path) {
+        return PruneDecision::Keep;
     }
+    let index_page = is_index_page(rel_path);
     let path_lc = rel_path.to_ascii_lowercase();
     let title_lc = title.to_ascii_lowercase();
-    if !is_target_section {
+    if !index_page && !is_target_section {
         for e in target_entries {
             let same_path = e.rel_path.to_ascii_lowercase() == path_lc;
             let same_title_move = e.title.to_ascii_lowercase() == title_lc
                 && !all_synced_paths_lc.contains(&path_lc)
                 && !should_preserve_existing_path(prune.docs_root, rel_path, &e.rel_path);
             if same_path || same_title_move {
-                return true;
+                return PruneDecision::Remove;
             }
         }
     }
@@ -1461,11 +1631,16 @@ fn should_remove_stale_or_broken(
         && let Some(root) = prune.docs_root
         && !root.join(rel_path).exists()
     {
-        return true;
+        return if index_page && !prune.prune_index {
+            PruneDecision::PreserveBrokenIndex
+        } else {
+            PruneDecision::Remove
+        };
     }
-    false
+    PruneDecision::Keep
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prune_toml_array_leaves(
     arr: &mut toml_edit::Array,
     section_name: &str,
@@ -1474,28 +1649,39 @@ fn prune_toml_array_leaves(
     prune: PruneTarget<'_>,
     is_target_section: bool,
     changes: &mut Vec<NavChange>,
+    preserved_broken: &mut Vec<NavEntryLocation>,
 ) -> bool {
     let mut keep_indices = Vec::new();
     let mut removed = false;
     for (idx, val) in arr.iter().enumerate() {
-        if let Some((title, rel_path)) = extract_toml_leaf(val)
-            && should_remove_stale_or_broken(
+        if let Some((title, rel_path)) = extract_toml_leaf(val) {
+            match classify_prune_entry(
                 &title,
                 &rel_path,
                 is_target_section,
                 target_entries,
                 all_synced_paths_lc,
                 prune,
-            )
-        {
-            changes.push(NavChange {
-                section: section_name.to_string(),
-                title,
-                rel_path,
-                kind: NavActionKind::Removed,
-            });
-            removed = true;
-            continue;
+            ) {
+                PruneDecision::Remove => {
+                    changes.push(NavChange {
+                        section: section_name.to_string(),
+                        title,
+                        rel_path,
+                        kind: NavActionKind::Removed,
+                    });
+                    removed = true;
+                    continue;
+                }
+                PruneDecision::PreserveBrokenIndex => {
+                    preserved_broken.push(NavEntryLocation {
+                        section: section_name.to_string(),
+                        title,
+                        rel_path,
+                    });
+                }
+                PruneDecision::Keep => {}
+            }
         }
         keep_indices.push(idx);
     }
@@ -1522,11 +1708,21 @@ fn sync_toml_nav_str_with_options(
     docs_root: Option<&Path>,
     prune_broken: bool,
 ) -> Result<(String, NavSyncReport), String> {
+    sync_toml_nav_str_with_prune_options(content, entries, docs_root, prune_broken, false)
+}
+
+fn sync_toml_nav_str_with_prune_options(
+    content: &str,
+    entries: &[NavEntry],
+    docs_root: Option<&Path>,
+    prune_broken: bool,
+    prune_index: bool,
+) -> Result<(String, NavSyncReport), String> {
     let mut doc: toml_edit::DocumentMut = content
         .parse()
         .map_err(|e| format!("Failed to parse TOML nav file: {e}"))?;
 
-    let (sections, has_nav) = collect_toml_sections(&doc);
+    let (mut sections, has_nav) = collect_toml_sections(&doc);
     if !has_nav {
         return Err("TOML nav file does not define [project].nav or nav".to_string());
     }
@@ -1552,7 +1748,8 @@ fn sync_toml_nav_str_with_options(
     // 1. Cross-section move/duplicate cleanup and optional broken-link pruning
     let all_assigned_entries: Vec<NavEntry> =
         grouped.values().flat_map(|v| v.iter().cloned()).collect();
-    for (sec_idx, sec) in sections.iter().enumerate() {
+    for sec_idx in 0..sections.len() {
+        let sec = sections[sec_idx].clone();
         let section_name = format_section_display(&sec.meta.display_path);
         let assigned_here: HashSet<String> = grouped
             .get(&sec_idx)
@@ -1583,13 +1780,13 @@ fn sync_toml_nav_str_with_options(
                 if let Some(aot) = aot {
                     let mut idx = 0;
                     while idx < aot.len() {
-                        let remove = aot.get(idx).and_then(|t| {
+                        let decision = aot.get(idx).and_then(|t| {
                             if t.len() == 1
                                 && let Some((k, item)) = t.iter().next()
                                 && let Some(p) = item.as_str()
                             {
                                 let rel_path = normalize_rel_path(p);
-                                return should_remove_stale_or_broken(
+                                let d = classify_prune_entry(
                                     k,
                                     &rel_path,
                                     other_entries.is_empty(),
@@ -1598,29 +1795,56 @@ fn sync_toml_nav_str_with_options(
                                     PruneTarget {
                                         docs_root,
                                         prune_broken,
+                                        prune_index,
                                     },
-                                )
-                                .then(|| (k.to_string(), rel_path));
+                                );
+                                return Some((d, k.to_string(), rel_path));
                             }
                             None
                         });
-                        if let Some((title, rel_path)) = remove {
-                            aot.remove(idx);
-                            report.changes.push(NavChange {
-                                section: "(root)".to_string(),
-                                title,
-                                rel_path,
-                                kind: NavActionKind::Removed,
-                            });
-                            modified = true;
-                        } else {
-                            idx += 1;
+                        match decision {
+                            Some((PruneDecision::Remove, title, rel_path)) => {
+                                aot.remove(idx);
+                                report.changes.push(NavChange {
+                                    section: "(root)".to_string(),
+                                    title,
+                                    rel_path,
+                                    kind: NavActionKind::Removed,
+                                });
+                                modified = true;
+                                for s in &mut sections {
+                                    match &mut s.root {
+                                        TomlNavRoot::ProjectArrayOfTables { table_idx, .. }
+                                            if under_project && *table_idx > idx =>
+                                        {
+                                            *table_idx -= 1;
+                                        }
+                                        TomlNavRoot::TopArrayOfTables { table_idx, .. }
+                                            if !under_project && *table_idx > idx =>
+                                        {
+                                            *table_idx -= 1;
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            Some((PruneDecision::PreserveBrokenIndex, title, rel_path)) => {
+                                report.preserved_broken.push(NavEntryLocation {
+                                    section: "(root)".to_string(),
+                                    title,
+                                    rel_path,
+                                });
+                                idx += 1;
+                            }
+                            _ => {
+                                idx += 1;
+                            }
                         }
                     }
                 }
             }
             _ => {
-                if let Some(arr) = resolve_toml_array_mut(&mut doc, sec)
+                if let Some(arr) = resolve_toml_array_mut(&mut doc, &sec)
                     && prune_toml_array_leaves(
                         arr,
                         &section_name,
@@ -1629,9 +1853,11 @@ fn sync_toml_nav_str_with_options(
                         PruneTarget {
                             docs_root,
                             prune_broken,
+                            prune_index,
                         },
                         other_entries.is_empty(),
                         &mut report.changes,
+                        &mut report.preserved_broken,
                     )
                 {
                     modified = true;
@@ -2269,10 +2495,9 @@ fn apply_entries_to_yaml_list(
 
     let mut pinned: Vec<YamlNavItem> = Vec::new();
     let mut leaves: Vec<(String, String, String)> = Vec::new();
-    let mut original_leaf_order: Vec<(String, String)> = Vec::new();
     let mut saw_change = false;
 
-    for item in items.drain(..) {
+    for item in items.iter() {
         match item {
             YamlNavItem::Leaf {
                 title,
@@ -2280,16 +2505,15 @@ fn apply_entries_to_yaml_list(
                 raw_line,
                 ..
             } => {
-                if is_index_page(&path) {
+                if is_index_page(path) {
                     pinned.push(YamlNavItem::Leaf {
                         indent: child_indent,
-                        title,
-                        path,
-                        raw_line,
+                        title: title.clone(),
+                        path: path.clone(),
+                        raw_line: raw_line.clone(),
                     });
                     continue;
                 }
-                original_leaf_order.push((title.clone(), path.clone()));
                 let title_lc = title.to_ascii_lowercase();
                 let path_lc = path.to_ascii_lowercase();
                 let dup = leaves.iter().any(|(et, ep, _)| {
@@ -2299,15 +2523,15 @@ fn apply_entries_to_yaml_list(
                     saw_change = true;
                     changes.push(NavChange {
                         section: section_name.to_string(),
-                        title,
-                        rel_path: path,
+                        title: title.clone(),
+                        rel_path: path.clone(),
                         kind: NavActionKind::Deduplicated,
                     });
                 } else {
-                    leaves.push((title, path, raw_line));
+                    leaves.push((title.clone(), path.clone(), raw_line.clone()));
                 }
             }
-            other => pinned.push(other),
+            other => pinned.push(other.clone()),
         }
     }
 
@@ -2404,19 +2628,14 @@ fn apply_entries_to_yaml_list(
         }
     }
 
-    leaves.sort_by(|a, b| {
-        a.0.to_lowercase()
-            .cmp(&b.0.to_lowercase())
-            .then_with(|| a.0.cmp(&b.0))
-            .then_with(|| a.1.cmp(&b.1))
-    });
+    if !saw_change {
+        return false;
+    }
 
-    let new_leaf_order: Vec<(String, String)> = leaves
-        .iter()
-        .map(|(t, p, _)| (t.clone(), p.clone()))
-        .collect();
-    let changed = saw_change || new_leaf_order != original_leaf_order;
+    leaves
+        .sort_by_cached_key(|(t, p, _)| (nav_sort_key(t), t.to_lowercase(), t.clone(), p.clone()));
 
+    items.clear();
     items.extend(pinned);
     for (title, path, raw_line) in leaves {
         items.push(YamlNavItem::Leaf {
@@ -2427,7 +2646,7 @@ fn apply_entries_to_yaml_list(
         });
     }
 
-    changed
+    true
 }
 
 fn apply_yaml_updates_recursive(
@@ -2617,6 +2836,7 @@ fn collect_yaml_leaf_locations(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prune_yaml_items(
     items: &mut Vec<YamlNavItem>,
     cur_path: &mut Vec<String>,
@@ -2625,6 +2845,7 @@ fn prune_yaml_items(
     all_synced_paths_lc: &HashSet<String>,
     prune: PruneTarget<'_>,
     changes: &mut Vec<NavChange>,
+    preserved_broken: &mut Vec<NavEntryLocation>,
 ) -> bool {
     let section_name = if cur_path.is_empty() {
         "(root)".to_string()
@@ -2652,7 +2873,7 @@ fn prune_yaml_items(
                 raw_line,
             } => {
                 let norm = normalize_rel_path(&path);
-                if should_remove_stale_or_broken(
+                match classify_prune_entry(
                     &title,
                     &norm,
                     other_entries.is_empty(),
@@ -2660,18 +2881,67 @@ fn prune_yaml_items(
                     all_synced_paths_lc,
                     prune,
                 ) {
-                    changes.push(NavChange {
-                        section: section_name.clone(),
-                        title,
-                        rel_path: norm,
-                        kind: NavActionKind::Removed,
-                    });
-                    modified = true;
-                    continue;
+                    PruneDecision::Remove => {
+                        changes.push(NavChange {
+                            section: section_name.clone(),
+                            title,
+                            rel_path: norm,
+                            kind: NavActionKind::Removed,
+                        });
+                        modified = true;
+                        continue;
+                    }
+                    PruneDecision::PreserveBrokenIndex => {
+                        preserved_broken.push(NavEntryLocation {
+                            section: section_name.clone(),
+                            title: title.clone(),
+                            rel_path: norm,
+                        });
+                    }
+                    PruneDecision::Keep => {}
                 }
                 kept.push(YamlNavItem::Leaf {
                     indent,
                     title,
+                    path,
+                    raw_line,
+                });
+            }
+            YamlNavItem::BareLeaf {
+                indent,
+                path,
+                raw_line,
+            } => {
+                let norm = normalize_rel_path(&path);
+                match classify_prune_entry(
+                    "",
+                    &norm,
+                    other_entries.is_empty(),
+                    &other_entries,
+                    all_synced_paths_lc,
+                    prune,
+                ) {
+                    PruneDecision::Remove => {
+                        changes.push(NavChange {
+                            section: section_name.clone(),
+                            title: String::new(),
+                            rel_path: norm,
+                            kind: NavActionKind::Removed,
+                        });
+                        modified = true;
+                        continue;
+                    }
+                    PruneDecision::PreserveBrokenIndex => {
+                        preserved_broken.push(NavEntryLocation {
+                            section: section_name.clone(),
+                            title: String::new(),
+                            rel_path: norm,
+                        });
+                    }
+                    PruneDecision::Keep => {}
+                }
+                kept.push(YamlNavItem::BareLeaf {
+                    indent,
                     path,
                     raw_line,
                 });
@@ -2692,6 +2962,7 @@ fn prune_yaml_items(
                     all_synced_paths_lc,
                     prune,
                     changes,
+                    preserved_broken,
                 ) {
                     modified = true;
                 }
@@ -2725,6 +2996,16 @@ fn sync_yaml_nav_str_with_options(
     entries: &[NavEntry],
     docs_root: Option<&Path>,
     prune_broken: bool,
+) -> Result<(String, NavSyncReport), String> {
+    sync_yaml_nav_str_with_prune_options(content, entries, docs_root, prune_broken, false)
+}
+
+fn sync_yaml_nav_str_with_prune_options(
+    content: &str,
+    entries: &[NavEntry],
+    docs_root: Option<&Path>,
+    prune_broken: bool,
+    prune_index: bool,
 ) -> Result<(String, NavSyncReport), String> {
     let mut parsed = parse_yaml_nav_doc(content)?;
     let mut sections = Vec::new();
@@ -2764,8 +3045,10 @@ fn sync_yaml_nav_str_with_options(
         PruneTarget {
             docs_root,
             prune_broken,
+            prune_index,
         },
         &mut report.changes,
+        &mut report.preserved_broken,
     );
 
     for (sec_idx, sec_entries) in grouped {
@@ -3019,6 +3302,7 @@ pub fn run_nav_command(
         );
     }
     let nav_path = PathBuf::from(config.nav_file.trim());
+    let output_dir_override = docs_root_override(&config.output_dir);
     let discover_recipes = |require_dir: bool| -> Result<Vec<PathBuf>, String> {
         let search_root = crate::resolve_search_root(&config.recipe_search_root);
         if !config.recipe_files.is_empty() {
@@ -3050,17 +3334,18 @@ pub fn run_nav_command(
             let expected = expected_nav_entries(&recipes, config, &nav_path);
             let docs_dir_hint = read_nav_docs_dir(&nav_path);
             let scan_dir = include_unbacked_docs.then(|| {
-                if !config.output_dir.trim().is_empty() {
-                    PathBuf::from(config.output_dir.trim())
-                } else {
-                    resolve_nav_docs_root(&nav_path, docs_dir_hint.as_deref())
-                }
+                resolve_nav_docs_root_with_override(
+                    &nav_path,
+                    docs_dir_hint.as_deref(),
+                    output_dir_override,
+                )
             });
             let mut combined_ignore = config.nav_ignore.clone();
             combined_ignore.extend(ignore_unbacked);
-            let mut audit = audit_nav_file_with_ignore(
+            let mut audit = audit_nav_file_with_root(
                 &nav_path,
                 &expected,
+                output_dir_override,
                 scan_dir.as_deref(),
                 &combined_ignore,
             )?;
@@ -3152,31 +3437,37 @@ pub fn run_nav_command(
             }
             Ok(healthy)
         }
-        crate::config::NavSubcommand::Prune
+        crate::config::NavSubcommand::Prune { .. }
         | crate::config::NavSubcommand::Dedupe
         | crate::config::NavSubcommand::Sync { .. } => {
             let (action_name, report) = match action {
-                crate::config::NavSubcommand::Prune => {
-                    ("prune", prune_nav_file(&nav_path, config.dry_run)?)
-                }
+                crate::config::NavSubcommand::Prune { include_index } => (
+                    "prune",
+                    prune_nav_file_with_options(
+                        &nav_path,
+                        config.dry_run,
+                        include_index,
+                        output_dir_override,
+                    )?,
+                ),
                 crate::config::NavSubcommand::Dedupe => {
                     ("dedupe", dedupe_nav_file(&nav_path, config.dry_run)?)
                 }
-                crate::config::NavSubcommand::Sync { prune } => {
+                crate::config::NavSubcommand::Sync {
+                    prune,
+                    include_index,
+                } => {
                     let recipes = discover_recipes(true)?;
-                    let docs_dir_hint = read_nav_docs_dir(&nav_path);
-                    let docs_root = resolve_nav_docs_root(&nav_path, docs_dir_hint.as_deref());
-                    let expected: Vec<NavEntry> = expected_nav_entries(&recipes, config, &nav_path)
-                        .into_iter()
-                        .filter(|entry| docs_root.join(&entry.rel_path).exists())
-                        .collect();
+                    let expected = expected_nav_entries(&recipes, config, &nav_path);
                     (
                         "sync",
-                        sync_nav_entries(
+                        sync_nav_entries_with_options(
                             &nav_path,
                             &expected,
                             config.dry_run,
                             prune || config.prune_nav,
+                            include_index,
+                            output_dir_override,
                         )?,
                     )
                 }
@@ -3190,6 +3481,7 @@ pub fn run_nav_command(
                     "modified": report.modified,
                     "changes": report.changes,
                     "unmatched": report.unmatched,
+                    "preserved_broken": report.preserved_broken,
                 });
                 let rendered = serde_json::to_string_pretty(&payload)
                     .map_err(|e| format!("Failed to serialize nav report: {e}"))?;
@@ -3208,14 +3500,34 @@ pub fn run_nav_command(
                     )
                     .map_err(|e| format!("Failed to write output: {e}"))?;
                 }
-                writeln!(
-                    writer,
-                    "{prefix}nav {action_name}: {} change(s), {} unmatched (modified: {})",
-                    report.changes.len(),
-                    report.unmatched.len(),
-                    report.modified
-                )
-                .map_err(|e| format!("Failed to write output: {e}"))?;
+                for p in &report.preserved_broken {
+                    writeln!(
+                        writer,
+                        "{prefix}preserved (index page; pass --include-index to prune): '{}' -> '{}' ({})",
+                        p.title, p.rel_path, p.section
+                    )
+                    .map_err(|e| format!("Failed to write output: {e}"))?;
+                }
+                if report.preserved_broken.is_empty() {
+                    writeln!(
+                        writer,
+                        "{prefix}nav {action_name}: {} change(s), {} unmatched (modified: {})",
+                        report.changes.len(),
+                        report.unmatched.len(),
+                        report.modified
+                    )
+                    .map_err(|e| format!("Failed to write output: {e}"))?;
+                } else {
+                    writeln!(
+                        writer,
+                        "{prefix}nav {action_name}: {} change(s), {} unmatched, {} preserved (modified: {})",
+                        report.changes.len(),
+                        report.unmatched.len(),
+                        report.preserved_broken.len(),
+                        report.modified
+                    )
+                    .map_err(|e| format!("Failed to write output: {e}"))?;
+                }
             }
             Ok(true)
         }
@@ -3856,7 +4168,10 @@ Breads = [
 
         let mut out = Vec::new();
         let ok = run_nav_command(
-            crate::config::NavSubcommand::Sync { prune: true },
+            crate::config::NavSubcommand::Sync {
+                prune: true,
+                include_index: false,
+            },
             &config,
             false,
             &mut out,
@@ -4022,6 +4337,9 @@ nav = [
         .unwrap();
         assert_eq!(audit.unbacked_docs, vec!["breads/orphan.md"]);
 
+        // Write compiled doc for Missing.cook so run_nav_command reports it as nav_missing (not uncompiled)
+        fs::write(docs.join("breads/missing.md"), "# Missing\n").unwrap();
+
         let config = crate::types::Config {
             recipe_search_root: cook.to_string_lossy().to_string(),
             output_dir: docs.to_string_lossy().to_string(),
@@ -4097,6 +4415,539 @@ nav = [
         assert_eq!(json["duplicate_entries"], serde_json::json!([]));
         assert_eq!(json["missing_entries"], serde_json::json!([]));
         assert_eq!(json["unbacked_docs"], serde_json::json!([]));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_issue_147_audit_skips_uncompiled_cook_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "cook_docs_issue_147_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+
+        let cook = dir.join("cook");
+        let docs = dir.join("docs");
+        fs::create_dir_all(cook.join("breads")).unwrap();
+        fs::create_dir_all(docs.join("breads")).unwrap();
+
+        fs::write(cook.join("breads/Sourdough.cook"), "Mix @flour{500%g}.\n").unwrap();
+        fs::write(cook.join("breads/Uncompiled.cook"), "Mix @water{300%g}.\n").unwrap();
+        fs::write(
+            cook.join("breads/CompiledMissing.cook"),
+            "Mix @salt{1%tsp}.\n",
+        )
+        .unwrap();
+        fs::write(docs.join("breads/sourdough.md"), "# Sourdough\n").unwrap();
+        fs::write(
+            docs.join("breads/compiledmissing.md"),
+            "# CompiledMissing\n",
+        )
+        .unwrap();
+
+        let nav_path = dir.join("zensical.toml");
+        fs::write(
+            &nav_path,
+            r#"[project]
+docs_dir = "docs"
+nav = [
+  { Breads = [
+    { Sourdough = "breads/sourdough.md" },
+  ] },
+]
+"#,
+        )
+        .unwrap();
+
+        let config = crate::types::Config {
+            recipe_search_root: cook.to_string_lossy().to_string(),
+            output_dir: docs.to_string_lossy().to_string(),
+            nav_file: nav_path.to_string_lossy().to_string(),
+            ..crate::types::Config::default()
+        };
+
+        // Audit reports CompiledMissing (rendered .md exists) and skips Uncompiled
+        let mut out = Vec::new();
+        let ok = run_nav_command(
+            crate::config::NavSubcommand::Audit {
+                strict: true,
+                include_unbacked_docs: false,
+                ignore_rules: Vec::new(),
+                strict_only: Vec::new(),
+                ignore_unbacked: Vec::new(),
+            },
+            &config,
+            true,
+            &mut out,
+        )
+        .unwrap();
+        assert!(!ok);
+        let audit_json: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        let missing = audit_json["missing_entries"].as_array().unwrap();
+        assert_eq!(missing.len(), 1, "audit_json: {audit_json}");
+        assert_eq!(missing[0]["rel_path"], "breads/compiledmissing.md");
+
+        // Sync followed by strict audit converges to healthy with 0 missing entries
+        out.clear();
+        assert!(
+            run_nav_command(
+                crate::config::NavSubcommand::Sync {
+                    prune: false,
+                    include_index: false,
+                },
+                &config,
+                true,
+                &mut out,
+            )
+            .unwrap()
+        );
+        out.clear();
+        let ok = run_nav_command(
+            crate::config::NavSubcommand::Audit {
+                strict: true,
+                include_unbacked_docs: false,
+                ignore_rules: Vec::new(),
+                strict_only: Vec::new(),
+                ignore_unbacked: Vec::new(),
+            },
+            &config,
+            true,
+            &mut out,
+        )
+        .unwrap();
+        assert!(ok);
+        let after_json: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(after_json["healthy"], true, "after_json: {after_json}");
+        assert_eq!(after_json["missing_entries"], serde_json::json!([]));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_issue_148_nav_subcommands_honor_output_dir_override() {
+        let dir = std::env::temp_dir().join(format!(
+            "cook_docs_issue_148_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+
+        let project = dir.join("project");
+        let external = dir.join("external");
+        let cook = project.join("cook");
+        let docs = project.join("docs");
+        fs::create_dir_all(cook.join("breads")).unwrap();
+        fs::create_dir_all(docs.join("breads")).unwrap();
+        fs::create_dir_all(&external).unwrap();
+
+        fs::write(cook.join("breads/Sourdough.cook"), "Mix @flour{500%g}.\n").unwrap();
+        fs::write(docs.join("breads/sourdough.md"), "# Sourdough\n").unwrap();
+        fs::write(docs.join("breads/unlinked.md"), "# Unlinked\n").unwrap();
+
+        let toml_nav = external.join("zensical.toml");
+        let toml_src = r#"[project]
+docs_dir = "docs"
+nav = [
+  { Breads = [
+    { Sourdough = "breads/sourdough.md" },
+  ] },
+]
+"#;
+        fs::write(&toml_nav, toml_src).unwrap();
+
+        let yaml_nav = external.join("mkdocs.yml");
+        let yaml_src = "\
+site_name: Recipes
+docs_dir: docs
+nav:
+  - Breads:
+      - Sourdough: breads/sourdough.md
+";
+        fs::write(&yaml_nav, yaml_src).unwrap();
+
+        for nav_path in [&toml_nav, &yaml_nav] {
+            let config = crate::types::Config {
+                recipe_search_root: cook.to_string_lossy().to_string(),
+                output_dir: docs.to_string_lossy().to_string(),
+                nav_file: nav_path.to_string_lossy().to_string(),
+                ..crate::types::Config::default()
+            };
+
+            let mut out = Vec::new();
+            let ok = run_nav_command(
+                crate::config::NavSubcommand::Audit {
+                    strict: false,
+                    include_unbacked_docs: true,
+                    ignore_rules: Vec::new(),
+                    strict_only: Vec::new(),
+                    ignore_unbacked: Vec::new(),
+                },
+                &config,
+                true,
+                &mut out,
+            )
+            .unwrap();
+            assert!(ok, "nav_path: {}", nav_path.display());
+            let audit_json: serde_json::Value = serde_json::from_slice(&out).unwrap();
+            assert_eq!(audit_json["broken_entries"], serde_json::json!([]));
+            assert_eq!(
+                audit_json["unbacked_docs"],
+                serde_json::json!(["breads/unlinked.md"])
+            );
+
+            // prune and sync --prune must not delete the valid entry
+            out.clear();
+            assert!(
+                run_nav_command(
+                    crate::config::NavSubcommand::Prune {
+                        include_index: false,
+                    },
+                    &config,
+                    true,
+                    &mut out,
+                )
+                .unwrap()
+            );
+            let prune_json: serde_json::Value = serde_json::from_slice(&out).unwrap();
+            assert_eq!(prune_json["modified"], false, "{prune_json}");
+
+            out.clear();
+            assert!(
+                run_nav_command(
+                    crate::config::NavSubcommand::Sync {
+                        prune: true,
+                        include_index: false,
+                    },
+                    &config,
+                    true,
+                    &mut out,
+                )
+                .unwrap()
+            );
+            let sync_json: serde_json::Value = serde_json::from_slice(&out).unwrap();
+            assert_eq!(sync_json["modified"], false, "{sync_json}");
+        }
+
+        assert_eq!(fs::read_to_string(&toml_nav).unwrap(), toml_src);
+        assert_eq!(fs::read_to_string(&yaml_nav).unwrap(), yaml_src);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_issue_149_untouched_sections_and_diacritic_sorting() {
+        // 1. Diacritic-folding collation key checks (including NFD vs NFC)
+        assert_eq!(nav_sort_key("Pa\u{0302}te"), nav_sort_key("Pâte"));
+        assert!(nav_sort_key("Pat-in-the-Pan") < nav_sort_key("Pâte à Choux"));
+        assert!(nav_sort_key("Pâte à Choux") < nav_sort_key("Puff Pastry"));
+        assert_eq!(nav_sort_key("Phở"), "pho");
+        assert_eq!(nav_sort_key("Bánh Mì"), "banh mi");
+        assert_eq!(nav_sort_key("Crème Brûlée"), "creme brulee");
+        assert_eq!(nav_sort_key("Bœuf"), "boeuf");
+        assert_eq!(nav_sort_key("Spätzle"), "spatzle");
+        assert_eq!(nav_sort_key("Jalapeño"), "jalapeno");
+
+        // 2. TOML: untouched out-of-order Pastry Dough stays untouched even when another section changes
+        let toml_input = r#"[project]
+site_name = "Recipes"
+
+[[project.nav]]
+Ingredients = [
+  { "Pastry Dough" = [
+    { "Puff Pastry" = "ingredients/pastry-dough/puff-pastry.md" },
+    { "Handmade Puff Pastry (Rough Puff Method)" = "ingredients/pastry-dough/handmade-puff-pastry-rough-puff-method.md" },
+    { "Pâte à Choux" = "ingredients/pastry-dough/pâte-à-choux.md" },
+  ] },
+]
+
+[[project.nav]]
+Breads = [
+  { "Bagels" = "breads/bagels.md" },
+]
+"#;
+        let (toml_same, toml_noop) = sync_toml_nav_str(toml_input, &[]).unwrap();
+        assert!(!toml_noop.modified);
+        assert!(toml_noop.changes.is_empty());
+        assert_eq!(toml_same, toml_input);
+
+        let (toml_other, toml_other_rep) = sync_toml_nav_str(
+            toml_input,
+            &[NavEntry {
+                title: "Sourdough".to_string(),
+                rel_path: "breads/sourdough.md".to_string(),
+            }],
+        )
+        .unwrap();
+        assert!(toml_other_rep.modified);
+        assert_eq!(toml_other_rep.changes.len(), 1);
+        assert_eq!(toml_other_rep.changes[0].section, "Breads");
+        let idx_puff = toml_other.find("\"Puff Pastry\"").unwrap();
+        let idx_handmade = toml_other.find("\"Handmade Puff Pastry").unwrap();
+        let idx_choux = toml_other.find("\"Pâte à Choux\"").unwrap();
+        assert!(idx_puff < idx_handmade && idx_handmade < idx_choux);
+
+        // When adding directly into Pastry Dough, sort folds diacritics
+        let (toml_sorted, toml_sorted_rep) = sync_toml_nav_str(
+            toml_input,
+            &[NavEntry {
+                title: "Pat-in-the-Pan".to_string(),
+                rel_path: "ingredients/pastry-dough/pat-in-the-pan.md".to_string(),
+            }],
+        )
+        .unwrap();
+        assert!(toml_sorted_rep.modified);
+        let idx_pat = toml_sorted.find("\"Pat-in-the-Pan\"").unwrap();
+        let idx_choux = toml_sorted.find("\"Pâte à Choux\"").unwrap();
+        let idx_puff = toml_sorted.find("\"Puff Pastry\"").unwrap();
+        assert!(
+            idx_pat < idx_choux && idx_choux < idx_puff,
+            "toml_sorted:\n{toml_sorted}"
+        );
+
+        // 3. YAML: untouched out-of-order Pastry Dough stays untouched even when another section changes
+        let yaml_input = "\
+site_name: Recipes
+nav:
+  - Ingredients:
+      - Pastry Dough:
+          - Puff Pastry: ingredients/pastry-dough/puff-pastry.md
+          - Handmade Puff Pastry (Rough Puff Method): ingredients/pastry-dough/handmade-puff-pastry-rough-puff-method.md
+          - Pâte à Choux: ingredients/pastry-dough/pâte-à-choux.md
+  - Breads:
+      - Bagels: breads/bagels.md
+";
+        let (yaml_same, yaml_noop) = sync_yaml_nav_str(yaml_input, &[]).unwrap();
+        assert!(!yaml_noop.modified);
+        assert!(yaml_noop.changes.is_empty());
+        assert_eq!(yaml_same, yaml_input);
+
+        let (yaml_other, yaml_other_rep) = sync_yaml_nav_str(
+            yaml_input,
+            &[NavEntry {
+                title: "Sourdough".to_string(),
+                rel_path: "breads/sourdough.md".to_string(),
+            }],
+        )
+        .unwrap();
+        assert!(yaml_other_rep.modified);
+        assert_eq!(yaml_other_rep.changes.len(), 1);
+        assert_eq!(yaml_other_rep.changes[0].section, "Breads");
+        let idx_puff = yaml_other.find("Puff Pastry:").unwrap();
+        let idx_handmade = yaml_other.find("Handmade Puff Pastry").unwrap();
+        let idx_choux = yaml_other.find("Pâte à Choux:").unwrap();
+        assert!(idx_puff < idx_handmade && idx_handmade < idx_choux);
+
+        let (yaml_sorted, yaml_sorted_rep) = sync_yaml_nav_str(
+            yaml_input,
+            &[NavEntry {
+                title: "Pat-in-the-Pan".to_string(),
+                rel_path: "ingredients/pastry-dough/pat-in-the-pan.md".to_string(),
+            }],
+        )
+        .unwrap();
+        assert!(yaml_sorted_rep.modified);
+        let idx_pat = yaml_sorted.find("Pat-in-the-Pan:").unwrap();
+        let idx_choux = yaml_sorted.find("Pâte à Choux:").unwrap();
+        let idx_puff = yaml_sorted.find("Puff Pastry:").unwrap();
+        assert!(
+            idx_pat < idx_choux && idx_choux < idx_puff,
+            "yaml_sorted:\n{yaml_sorted}"
+        );
+    }
+
+    #[test]
+    fn test_issue_151_preserve_or_prune_broken_index_and_aot_index_shift() {
+        let dir = std::env::temp_dir().join(format!(
+            "cook_docs_issue_151_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let cook = dir.join("cook");
+        let docs = dir.join("docs");
+        fs::create_dir_all(cook.join("breads")).unwrap();
+        fs::create_dir_all(docs.join("breads")).unwrap();
+        fs::write(cook.join("breads/Brioche.cook"), "Mix @flour{500%g}.\n").unwrap();
+        fs::write(docs.join("breads/brioche.md"), "# Brioche\n").unwrap();
+        fs::write(docs.join("breads/sourdough.md"), "# Sourdough\n").unwrap();
+
+        // 1. TOML [[project.nav]]: broken root About before Breads section tests table_idx shift fix
+        let toml_aot_path = dir.join("zensical-aot.toml");
+        fs::write(
+            &toml_aot_path,
+            r#"[project]
+docs_dir = "docs"
+
+[[project.nav]]
+About = "about.md"
+
+[[project.nav]]
+Home = "index.md"
+
+[[project.nav]]
+Breads = [
+  { "Index" = "breads/index.md" },
+  { "Sourdough" = "breads/sourdough.md" },
+]
+"#,
+        )
+        .unwrap();
+
+        let cfg_aot = crate::types::Config {
+            recipe_search_root: cook.to_string_lossy().to_string(),
+            output_dir: docs.to_string_lossy().to_string(),
+            nav_file: toml_aot_path.to_string_lossy().to_string(),
+            ..crate::types::Config::default()
+        };
+
+        // Default sync --prune removes broken root About, preserves broken index.md entries,
+        // reports preserved_broken, and still inserts Brioche into Breads despite table_idx shift.
+        let mut out = Vec::new();
+        assert!(
+            run_nav_command(
+                crate::config::NavSubcommand::Sync {
+                    prune: true,
+                    include_index: false,
+                },
+                &cfg_aot,
+                false,
+                &mut out,
+            )
+            .unwrap()
+        );
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("preserved (index page; pass --include-index to prune): 'Home' -> 'index.md' ((root))"),
+            "text:\n{text}"
+        );
+        assert!(
+            text.contains("preserved (index page; pass --include-index to prune): 'Index' -> 'breads/index.md' (Breads)"),
+            "text:\n{text}"
+        );
+        assert!(text.contains("2 preserved"), "text:\n{text}");
+        let synced = fs::read_to_string(&toml_aot_path).unwrap();
+        assert!(!synced.contains("about.md"), "synced:\n{synced}");
+        assert!(synced.contains("index.md"), "synced:\n{synced}");
+        assert!(synced.contains("breads/index.md"), "synced:\n{synced}");
+        assert!(synced.contains("breads/brioche.md"), "synced:\n{synced}");
+
+        // JSON prune with include_index = false populates preserved_broken
+        let mut json_out = Vec::new();
+        assert!(
+            run_nav_command(
+                crate::config::NavSubcommand::Prune {
+                    include_index: false,
+                },
+                &cfg_aot,
+                true,
+                &mut json_out,
+            )
+            .unwrap()
+        );
+        let json: serde_json::Value = serde_json::from_slice(&json_out).unwrap();
+        assert_eq!(json["modified"], false, "{json}");
+        assert_eq!(json["preserved_broken"].as_array().unwrap().len(), 2);
+
+        // include_index = true removes broken index.md entries
+        json_out.clear();
+        assert!(
+            run_nav_command(
+                crate::config::NavSubcommand::Prune {
+                    include_index: true,
+                },
+                &cfg_aot,
+                true,
+                &mut json_out,
+            )
+            .unwrap()
+        );
+        let json_inc: serde_json::Value = serde_json::from_slice(&json_out).unwrap();
+        assert_eq!(json_inc["modified"], true, "{json_inc}");
+        assert_eq!(json_inc["changes"].as_array().unwrap().len(), 2);
+        assert_eq!(json_inc["preserved_broken"], serde_json::json!([]));
+        let after_inc = fs::read_to_string(&toml_aot_path).unwrap();
+        assert!(!after_inc.contains("index.md"), "after_inc:\n{after_inc}");
+        assert!(
+            after_inc.contains("breads/brioche.md"),
+            "after_inc:\n{after_inc}"
+        );
+
+        // 2. TOML inline array preserves broken index.md by default, removes with include_index
+        let toml_inline_path = dir.join("zensical-inline.toml");
+        fs::write(
+            &toml_inline_path,
+            r#"[project]
+docs_dir = "docs"
+nav = [
+  { "Home" = "index.md" },
+  { "About" = "about.md" },
+  { "Breads" = [
+    { "Sourdough" = "breads/sourdough.md" },
+  ] },
+]
+"#,
+        )
+        .unwrap();
+        let rep =
+            prune_nav_file_with_options(&toml_inline_path, false, false, Some(&docs)).unwrap();
+        assert!(rep.modified);
+        assert_eq!(rep.changes.len(), 1);
+        assert_eq!(rep.preserved_broken.len(), 1);
+        assert_eq!(rep.preserved_broken[0].rel_path, "index.md");
+        // Write index.md on disk before include_index prune -> live index.md must be kept
+        fs::write(docs.join("index.md"), "# Home\n").unwrap();
+        let rep_live =
+            prune_nav_file_with_options(&toml_inline_path, false, true, Some(&docs)).unwrap();
+        assert!(!rep_live.modified);
+        assert!(
+            fs::read_to_string(&toml_inline_path)
+                .unwrap()
+                .contains("index.md")
+        );
+        let _ = fs::remove_file(docs.join("index.md"));
+
+        // 3. YAML mkdocs.yml including bare leaf `- index.md` and `- ghost.md`
+        let yaml_path = dir.join("mkdocs.yml");
+        fs::write(
+            &yaml_path,
+            "\
+site_name: Recipes
+docs_dir: docs
+nav:
+  - index.md
+  - ghost.md
+  - Breads:
+      - Sourdough: breads/sourdough.md
+",
+        )
+        .unwrap();
+        let y_rep = prune_nav_file_with_options(&yaml_path, false, false, Some(&docs)).unwrap();
+        assert!(y_rep.modified);
+        assert_eq!(y_rep.changes.len(), 1);
+        assert_eq!(y_rep.changes[0].rel_path, "ghost.md");
+        assert_eq!(y_rep.preserved_broken.len(), 1);
+        assert_eq!(y_rep.preserved_broken[0].rel_path, "index.md");
+        let y_mid = fs::read_to_string(&yaml_path).unwrap();
+        assert!(y_mid.contains("- index.md"), "y_mid:\n{y_mid}");
+        assert!(!y_mid.contains("ghost.md"), "y_mid:\n{y_mid}");
+
+        let y_rep2 = prune_nav_file_with_options(&yaml_path, false, true, Some(&docs)).unwrap();
+        assert!(y_rep2.modified);
+        assert_eq!(y_rep2.changes.len(), 1);
+        assert!(y_rep2.preserved_broken.is_empty());
+        let y_after = fs::read_to_string(&yaml_path).unwrap();
+        assert!(!y_after.contains("index.md"), "y_after:\n{y_after}");
 
         let _ = fs::remove_dir_all(&dir);
     }

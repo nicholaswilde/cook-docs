@@ -275,7 +275,9 @@ nav_file = "zensical.toml"
 
 - **Zensical (`zensical.toml`)**: supports both `[[project.nav]]` array-of-tables and `[project] nav = [...]` inline arrays, including nested subcategories (e.g. `Ingredients` > `Butter`) and flattened parent categories (e.g. `desserts/cake/*.md` inside `Desserts`).
 - **MkDocs (`mkdocs.yml` / `mkdocs.yaml`)**: updates only the top-level `nav:` block so comments, blank lines, and custom tags such as `!!python/name:...` outside `nav:` remain untouched.
-- **Dry-run safety**: when combined with `--dry-run`, planned additions, updates, and deduplications are printed to stdout without modifying `nav_file`.
+- **Dry-run safety & section stability**: when combined with `--dry-run`, planned additions, updates, and deduplications are printed to stdout without modifying `nav_file`. Untouched sections keep their existing order (matching `--dry-run`), and modified sections sort using diacritic-folding alphabetical collation.
+- **Effective docs root**: `nav` subcommands resolve the documentation root as `--docs-dir` > `-o` / `output_dir` > `nav_file`'s `docs_dir` (relative to `nav_file.parent()`) > `docs` (relative to `nav_file.parent()`). `nav` subcommands and `doctor --only nav` skip uncompiled `.cook` files without a rendered Markdown file in that directory.
+- **Pruning `index.md` entries**: `nav prune` and `nav sync --prune` prune broken non-index root and section entries while preserving broken `index.md` landing pages by default (reported in output and JSON `preserved_broken`); pass `--include-index` to prune broken `index.md` entries.
 - **Doctor checks**: `cook-docs doctor` validates that a configured `nav_file` exists and parses cleanly.
 
 ## Environment Variables
