@@ -53,9 +53,9 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | Name                                     | Description                                                                  |
 |------------------------------------------|------------------------------------------------------------------------------|
 | `cook.ingredientsHeader`                 | The ingredients header                                                       |
-| `cook.ingredients`                       | Unordered list of aggregated ingredients (preserving fractions, formatting non-numeric quantities cleanly, omitting `"some "` on bare items, with optional emojis, gram weights, and cross-links) |
+| `cook.ingredients`                       | Unordered list of aggregated ingredients (preserving fractions, formatting non-numeric quantities cleanly, omitting `"some "` on bare items, appending `(optional)` for `@?` items, with optional emojis, gram weights, and cross-links) |
 | `cook.cookwareHeader`                    | The cookware header                                                          |
-| `cook.cookware`                          | Unordered list of deduplicated cookware (with optional emojis)               |
+| `cook.cookware`                          | Unordered list of deduplicated cookware (with `.Note` notes, `(optional)` for `#?` items, and optional emojis) |
 | `cook.stepsHeader`                       | The steps header                                                             |
 | `cook.steps`                             | A list of steps. Each step has its own sub heading labeled as `Step #`       |
 | `cook.stepsWithQuotedCommentsHeader`     | The steps with block quotes header                                           |
@@ -80,8 +80,8 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | `.Info.DefaultTags`                      | Default tags resolved from `category_tags` for `.Info.Categories` (longest-prefix match) |
 | `.Info.Tags`                             | Deduplicated union of `.Info.DefaultTags` and `.Frontmatter.tags`            |
 | `.Frontmatter`                           | Structured YAML/Cooklang metadata preserving lists, booleans, numbers, and maps |
-| `.Ingredients`                           | Aggregated top-level recipe ingredients (deduplicated and summed across steps, with `.Note` prep notes) |
-| `.Cookware`                              | Aggregated top-level recipe cookware (deduplicated across steps)             |
+| `.Ingredients`                           | Aggregated top-level recipe ingredients (deduplicated by `(name, optional)` and summed across steps, keeping fixed `=` quantities separate, with `.Note` prep notes and `.Optional`) |
+| `.Cookware`                              | Aggregated top-level recipe cookware (deduplicated by `(name, optional)` across steps, summing ranges, with `.Note` notes and `.Optional`; step directions use cookware aliases via `display_name()`) |
 | `.Sections`                              | Ordered Cooklang sections (`Name`, `Steps`, `Notes`) from `== Section ==` headers |
 | `.Notes`                                 | Standalone recipe notes (`> note`) collected across sections                 |
 
@@ -100,7 +100,7 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | `titleEmoji` | Resolves a recipe header emoji from title mappings or `[emoji.categories]` fallback (`titleEmoji .`, `titleEmoji .Info.RecipeName`, or `titleEmoji .Info.RecipeName .Info.Categories`); returns `""` when title already starts with an emoji |
 | `toGrams`   | Converts volumetric measurements (using `weights_file`) and imperial mass units (`oz`, `lb`) directly to rounded grams (`toGrams .Amount .Name`), converting both bounds for numeric ranges (e.g. `1-2 cups` -> `120-240`) |
 | `linkRecipe` | Cross-links an ingredient/recipe name to `[Name](relative/path.md)` (excluding self-links) |
-| `scale`     | Scales a recipe, ingredient list, amount, number, or fraction/range string (`scale 0.5 .Ingredients`) |
+| `scale`     | Scales a recipe, ingredient list, amount, number, or fraction/range string (`scale 0.5 .Ingredients`), leaving fixed (`=`) quantities unscaled and accepting `-`, `–`, or `—` ranges |
 | `lower`     | Converts a string to lowercase                                                |
 | `replace`   | Replaces substrings (`replace old new str`)                                   |
 | `round`     | Rounds a numeric value to specified decimal places                            |
@@ -221,7 +221,7 @@ Use the `scale` helper to render multi-serving tabs (fractions, mixed numbers, r
 {{- end }}
 ```
 
-`scale` accepts a numeric or fraction-string factor (`0.5`, `2`, `"1/2"`) and scales an ingredient list (`.Ingredients`), an entire recipe (`.`), a single ingredient/amount, a number, or a fraction/range string (`"1 1/2"`, `"1-2"`).
+`scale` accepts a numeric or fraction-string factor (`0.5`, `2`, `"1/2"`) and scales an ingredient list (`.Ingredients`), an entire recipe (`.`), a single ingredient/amount, a number, or a fraction/range string (`"1 1/2"`, `"1-2"`, `"1–2"`, `"1—2"`). Fixed quantities marked with `=` (e.g. `@salt{=1%tsp}`, `@pepper{=1-2%tsp}`) set `Amount.Fixed = true` and stay unscaled. Optional items marked with `@?` or `#?` set `Optional = true` and stay separate from required entries during aggregation. Cookware items preserve `Note` annotations, display aliases in step directions, and sum numeric ranges (`#ramekins{4-6}` + `#ramekins{2-3}` -> `6-9`).
 
 ## Custom Sections
 
@@ -260,6 +260,7 @@ Run `cook-docs --jsonify` to inspect the full parsed data structure on stdout:
         {
           "Name": "",
           "Duration": 2.0,
+          "DurationRaw": "2",
           "Unit": "days"
         }
       ],

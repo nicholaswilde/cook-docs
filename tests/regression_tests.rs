@@ -5058,3 +5058,115 @@ Breads = [
         String::from_utf8_lossy(&audit_clean.stderr)
     );
 }
+
+#[test]
+fn regression_wave3_optional_fixed_ranges_and_cookware_notes() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+
+    let dir = TempDir::new("wave3_e2e");
+    let cook_dir = dir.path().join("cook");
+    fs::create_dir_all(&cook_dir).unwrap();
+    fs::write(
+        cook_dir.join("Baked Pasta.cook"),
+        "\
+---\n\
+serves: 4\n\
+---\n\
+Cook @parmesan{100%g}, @salt{=1%tsp}, and @chili{=1—2%tsp} in #skillet|pan{1}(cast iron) and #ramekins{2-3} for ~{20—25%minutes}.\n\
+\n\
+Top with @?parmesan{50%g}(grated) using #?stand mixer{} and #ramekins{2-3}.\n",
+    )
+    .unwrap();
+
+    // 1. Default Markdown output via --dry-run
+    let dry = run_cli(bin, Some(dir.path()), &["-c", "cook", "-d"], &[]);
+    assert!(
+        dry.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let md = String::from_utf8_lossy(&dry.stdout);
+    assert!(md.contains("| 25 minutes |"), "md:\n{md}");
+    assert!(md.contains("- 100 g parmesan\n"), "md:\n{md}");
+    assert!(
+        md.contains("- 50 g parmesan, grated (optional)\n"),
+        "md:\n{md}"
+    );
+    assert!(md.contains("- 1 tsp salt\n"), "md:\n{md}");
+    assert!(md.contains("- 1-2 tsp chili\n"), "md:\n{md}");
+    assert!(md.contains("- 1 skillet, cast iron\n"), "md:\n{md}");
+    assert!(md.contains("- 4-6 ramekins\n"), "md:\n{md}");
+    assert!(md.contains("- stand mixer (optional)"), "md:\n{md}");
+    assert!(md.contains("in pan and"), "md:\n{md}");
+
+    // 2. JSON output via --jsonify
+    let json_out = run_cli(bin, Some(dir.path()), &["-c", "cook", "-j"], &[]);
+    assert!(
+        json_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    let timer = &parsed["Steps"][0]["Timers"][0];
+    assert_eq!(timer["Duration"], 25.0);
+    assert_eq!(timer["DurationRaw"], "20-25");
+
+    let ings = parsed["Ingredients"].as_array().unwrap();
+    let req_parmesan = ings
+        .iter()
+        .find(|i| i["Name"] == "parmesan" && i.get("Optional").is_none())
+        .expect("required parmesan without Optional field");
+    assert_eq!(req_parmesan["Amount"]["Quantity"], 100.0);
+    assert!(req_parmesan["Amount"].get("Fixed").is_none());
+
+    let opt_parmesan = ings
+        .iter()
+        .find(|i| i["Name"] == "parmesan" && i["Optional"] == true)
+        .expect("optional parmesan");
+    assert_eq!(opt_parmesan["Amount"]["Quantity"], 50.0);
+    assert_eq!(opt_parmesan["Note"], "grated");
+
+    let salt = ings.iter().find(|i| i["Name"] == "salt").unwrap();
+    assert_eq!(salt["Amount"]["Fixed"], true);
+    let chili = ings.iter().find(|i| i["Name"] == "chili").unwrap();
+    assert_eq!(chili["Amount"]["Fixed"], true);
+    assert_eq!(chili["Amount"]["QuantityRaw"], "1-2");
+
+    let cw = parsed["Cookware"].as_array().unwrap();
+    let skillet = cw.iter().find(|c| c["Name"] == "skillet").unwrap();
+    assert_eq!(skillet["Note"], "cast iron");
+    assert!(skillet.get("Optional").is_none());
+    let ramekins = cw.iter().find(|c| c["Name"] == "ramekins").unwrap();
+    assert_eq!(ramekins["QuantityRaw"], "4-6");
+    let mixer = cw.iter().find(|c| c["Name"] == "stand mixer").unwrap();
+    assert_eq!(mixer["Optional"], true);
+
+    // 3. Custom template scaling respects Fixed quantities and keeps Optional separate
+    fs::write(
+        cook_dir.join("recipe.md.gotmpl"),
+        "{{- range scale 2 .Ingredients }}\n- {{ .Amount.QuantityRaw }} {{ .Amount.Unit }} {{ .Name }}{{ if .Optional }} (optional){{ end }}\n{{- end }}",
+    )
+    .unwrap();
+    let scaled = run_cli(bin, Some(dir.path()), &["-c", "cook", "-d"], &[]);
+    assert!(
+        scaled.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&scaled.stderr)
+    );
+    let scaled_md = String::from_utf8_lossy(&scaled.stdout);
+    assert!(
+        scaled_md.contains("- 200 g parmesan\n"),
+        "scaled:\n{scaled_md}"
+    );
+    assert!(
+        scaled_md.contains("- 100 g parmesan (optional)\n"),
+        "scaled:\n{scaled_md}"
+    );
+    assert!(scaled_md.contains("- 1 tsp salt\n"), "scaled:\n{scaled_md}");
+    assert!(
+        scaled_md.contains("- 1-2 tsp chili"),
+        "scaled:\n{scaled_md}"
+    );
+}

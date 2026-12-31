@@ -397,6 +397,8 @@ pub struct IngredientAmount {
     pub quantity_raw: String,
     #[serde(rename = "Unit")]
     pub unit: String,
+    #[serde(rename = "Fixed", default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -407,6 +409,12 @@ pub struct Ingredient {
     pub amount: IngredientAmount,
     #[serde(rename = "Note", default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    #[serde(
+        rename = "Optional",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub optional: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -419,6 +427,14 @@ pub struct Cookware {
     pub quantity: f64,
     #[serde(rename = "QuantityRaw")]
     pub quantity_raw: String,
+    #[serde(rename = "Note", default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    #[serde(
+        rename = "Optional",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub optional: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -427,6 +443,12 @@ pub struct Timer {
     pub name: String,
     #[serde(rename = "Duration")]
     pub duration: f64,
+    #[serde(
+        rename = "DurationRaw",
+        default,
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub duration_raw: String,
     #[serde(rename = "Unit")]
     pub unit: String,
 }
