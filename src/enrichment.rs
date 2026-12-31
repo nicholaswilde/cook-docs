@@ -1188,11 +1188,40 @@ impl Default for MetadataAliases {
         for (canonical, names) in [
             (
                 "serves",
-                &["serves", "servings", "serving size", "serving_size"][..],
+                &[
+                    "serves",
+                    "servings",
+                    "serving size",
+                    "serving_size",
+                    "yield",
+                ][..],
             ),
-            ("total_time", &["total_time", "total time", "totaltime"][..]),
-            ("prep_time", &["prep_time", "prep time", "preptime"][..]),
-            ("cook_time", &["cook_time", "cook time", "cooktime"][..]),
+            (
+                "total_time",
+                &[
+                    "total_time",
+                    "total time",
+                    "totaltime",
+                    "time required",
+                    "time_required",
+                    "time",
+                    "duration",
+                ][..],
+            ),
+            (
+                "prep_time",
+                &["prep_time", "prep time", "preptime", "time.prep"][..],
+            ),
+            (
+                "cook_time",
+                &["cook_time", "cook time", "cooktime", "time.cook"][..],
+            ),
+            ("course", &["course", "category"][..]),
+            ("description", &["description", "introduction"][..]),
+            ("image", &["image", "images", "picture", "pictures"][..]),
+            ("author", &["author", "source.author"][..]),
+            ("source.name", &["source.name"][..]),
+            ("source.url", &["source.url"][..]),
         ] {
             aliases.register_group(canonical, names.iter().copied());
         }
@@ -1271,16 +1300,46 @@ impl MetadataAliases {
         requested: &str,
     ) -> Option<String> {
         for cand in self.aliases_for(requested) {
-            for (k, v) in map {
-                if k.trim().to_ascii_lowercase() == cand
-                    && let Some(formatted) = gtmpl_meta_scalar_to_string(v)
-                {
-                    return Some(formatted);
-                }
+            if let Some(val) = lookup_path_in_gtmpl(map, &cand)
+                && let Some(formatted) = gtmpl_meta_scalar_to_string(val)
+            {
+                return Some(formatted);
             }
         }
         None
     }
+}
+
+fn lookup_path_in_gtmpl<'a>(
+    map: &'a HashMap<String, gtmpl_ng::Value>,
+    path: &str,
+) -> Option<&'a gtmpl_ng::Value> {
+    if let Some((_, v)) = map
+        .iter()
+        .find(|(k, _)| k.trim().to_ascii_lowercase() == path)
+    {
+        return Some(v);
+    }
+    if !path.contains('.') {
+        return None;
+    }
+    let mut segments = path.split('.');
+    let first = segments.next()?.trim();
+    let mut current = map
+        .iter()
+        .find(|(k, _)| k.trim().to_ascii_lowercase() == first)
+        .map(|(_, v)| v)?;
+    for seg in segments {
+        let seg_norm = seg.trim();
+        let (gtmpl_ng::Value::Map(nested) | gtmpl_ng::Value::Object(nested)) = current else {
+            return None;
+        };
+        current = nested
+            .iter()
+            .find(|(k, _)| k.trim().to_ascii_lowercase() == seg_norm)
+            .map(|(_, v)| v)?;
+    }
+    Some(current)
 }
 
 fn gtmpl_meta_scalar_to_string(v: &gtmpl_ng::Value) -> Option<String> {
@@ -1991,5 +2050,87 @@ weights:
             canon.link("shrimp paste", &sauces.join("vegetarian-terasi.md")),
             "shrimp paste"
         );
+    }
+
+    #[test]
+    fn test_metadata_aliases_canonical_and_dotted_lookup() {
+        let aliases = MetadataAliases::default();
+
+        // Canonical alias groups
+        assert_eq!(aliases.canonical_key("time required"), "total_time");
+        assert_eq!(aliases.canonical_key("time_required"), "total_time");
+        assert_eq!(aliases.canonical_key("time"), "total_time");
+        assert_eq!(aliases.canonical_key("duration"), "total_time");
+        assert_eq!(aliases.canonical_key("time.prep"), "prep_time");
+        assert_eq!(aliases.canonical_key("time.cook"), "cook_time");
+        assert_eq!(aliases.canonical_key("yield"), "serves");
+        assert_eq!(aliases.canonical_key("category"), "course");
+        assert_eq!(aliases.canonical_key("introduction"), "description");
+        assert_eq!(aliases.canonical_key("images"), "image");
+        assert_eq!(aliases.canonical_key("picture"), "image");
+        assert_eq!(aliases.canonical_key("pictures"), "image");
+        assert_eq!(aliases.canonical_key("source.author"), "author");
+
+        // Dotted lookup traverses nested Value::Map case-insensitively
+        let mut source_map = HashMap::new();
+        source_map.insert(
+            "Name".to_string(),
+            gtmpl_ng::Value::String("Serious Eats".to_string()),
+        );
+        source_map.insert(
+            "url".to_string(),
+            gtmpl_ng::Value::String("https://example.com/r".to_string()),
+        );
+        source_map.insert(
+            "Author".to_string(),
+            gtmpl_ng::Value::String("Kenji".to_string()),
+        );
+        let mut time_map = HashMap::new();
+        time_map.insert(
+            "prep".to_string(),
+            gtmpl_ng::Value::String("15 minutes".to_string()),
+        );
+        time_map.insert(
+            "cook".to_string(),
+            gtmpl_ng::Value::String("30 minutes".to_string()),
+        );
+        let mut fm = HashMap::new();
+        fm.insert("source".to_string(), gtmpl_ng::Value::Map(source_map));
+        fm.insert("time".to_string(), gtmpl_ng::Value::Map(time_map));
+
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "source.url"),
+            Some("https://example.com/r".to_string())
+        );
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "source.name"),
+            Some("Serious Eats".to_string())
+        );
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "source.author"),
+            Some("Kenji".to_string())
+        );
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "author"),
+            Some("Kenji".to_string())
+        );
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "time.prep"),
+            Some("15 minutes".to_string())
+        );
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "prep_time"),
+            Some("15 minutes".to_string())
+        );
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "time.cook"),
+            Some("30 minutes".to_string())
+        );
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "cook_time"),
+            Some("30 minutes".to_string())
+        );
+        // Nested map must NOT match scalar total_time
+        assert_eq!(aliases.lookup_in_gtmpl(&fm, "total_time"), None);
     }
 }

@@ -5170,3 +5170,123 @@ Top with @?parmesan{50%g}(grated) using #?stand mixer{} and #ramekins{2-3}.\n",
         "scaled:\n{scaled_md}"
     );
 }
+
+#[test]
+fn regression_wave4_metadata_aliases_nested_yaml_servings_and_hard_breaks() {
+    let Some(bin) = bin_if_runnable() else {
+        return;
+    };
+
+    let dir = TempDir::new("wave4_meta_breaks");
+    let cook_dir = dir.path().join("cook");
+    fs::create_dir_all(&cook_dir).unwrap();
+    fs::write(
+        cook_dir.join("Pancakes.cook"),
+        concat!(
+            "---\n",
+            "introduction: Crispy golden pancakes.\n",
+            "category: Breakfast\n",
+            "servings: 6 portions\n",
+            "time:\n",
+            "  prep: 10 minutes\n",
+            "  cook: 15 minutes\n",
+            "source:\n",
+            "  name: Serious Eats\n",
+            "  url: https://example.com/pancakes\n",
+            "  author: Kenji\n",
+            "---\n",
+            "Whisk @flour{1%cup} and @milk{1%cup}.\\\n",
+            "Pour onto griddle for ~{15%minutes}.\n",
+            "\n",
+            "Flip when\n",
+            "bubbles form.\n",
+        ),
+    )
+    .unwrap();
+
+    // 1. Default --dry-run Markdown
+    let dry = run_cli(bin, Some(dir.path()), &["-c", "cook", "-d"], &[]);
+    assert!(
+        dry.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let md = String::from_utf8_lossy(&dry.stdout);
+    assert!(md.contains("| 6 portions | 15 minutes |"), "md:\n{md}");
+    assert!(
+        md.contains("- [Serious Eats](https://example.com/pancakes)"),
+        "md:\n{md}"
+    );
+    assert!(
+        md.contains("Whisk flour and milk.\\\nPour onto griddle for 15 minutes."),
+        "md:\n{md}"
+    );
+    assert!(md.contains("Flip when bubbles form."), "md:\n{md}");
+
+    // 2. --jsonify preserves nested Frontmatter and flattens Metadata
+    let json_out = run_cli(bin, Some(dir.path()), &["-c", "cook", "-j"], &[]);
+    assert!(
+        json_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    assert!(parsed["Frontmatter"]["source"].is_object());
+    assert!(parsed["Frontmatter"]["time"].is_object());
+    assert_eq!(
+        parsed["Metadata"]["source.url"],
+        "https://example.com/pancakes"
+    );
+    assert_eq!(parsed["Metadata"]["time.prep"], "10 minutes");
+    assert_eq!(
+        parsed["Steps"][0]["Directions"],
+        "Whisk flour and milk.\nPour onto griddle for 15 minutes."
+    );
+
+    // 3. Custom template using cook.descriptionSection, canonical aliases, getSource, and scale
+    fs::write(
+        cook_dir.join("recipe.md.gotmpl"),
+        concat!(
+            "DESC={{ template \"cook.descriptionSection\" . }}\n",
+            "COURSE={{ meta . \"course\" }}\n",
+            "PREP={{ meta . \"prep_time\" }}\n",
+            "COOK={{ meta . \"cook_time\" }}\n",
+            "AUTHOR={{ meta . \"author\" }}\n",
+            "SRC={{ getSource .Frontmatter.source }}\n",
+            "SCALED={{ (scale 2 .).Metadata.servings }}\n",
+        ),
+    )
+    .unwrap();
+    let custom = run_cli(bin, Some(dir.path()), &["-c", "cook", "-d"], &[]);
+    assert!(
+        custom.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&custom.stderr)
+    );
+    let custom_md = String::from_utf8_lossy(&custom.stdout);
+    assert!(
+        custom_md.contains("DESC=Crispy golden pancakes.\n"),
+        "custom:\n{custom_md}"
+    );
+    assert!(
+        custom_md.contains("COURSE=Breakfast\n"),
+        "custom:\n{custom_md}"
+    );
+    assert!(
+        custom_md.contains("PREP=10 minutes\n"),
+        "custom:\n{custom_md}"
+    );
+    assert!(
+        custom_md.contains("COOK=15 minutes\n"),
+        "custom:\n{custom_md}"
+    );
+    assert!(custom_md.contains("AUTHOR=Kenji\n"), "custom:\n{custom_md}");
+    assert!(
+        custom_md.contains("SRC=[Serious Eats](https://example.com/pancakes)\n"),
+        "custom:\n{custom_md}"
+    );
+    assert!(
+        custom_md.contains("SCALED=12 portions"),
+        "custom:\n{custom_md}"
+    );
+}

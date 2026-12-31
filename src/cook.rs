@@ -795,6 +795,31 @@ fn is_inside_markdown_link(prefix: &str) -> bool {
     bracket_depth > 0 || in_link_url
 }
 
+fn json_value_to_meta_string(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        other => Some(serde_json::to_string(other).unwrap_or_default()),
+    }
+}
+
+fn flatten_json_object_to_metadata(
+    prefix: &str,
+    map: &serde_json::Map<String, serde_json::Value>,
+    out: &mut std::collections::HashMap<String, String>,
+) {
+    for (sub_key, v) in map {
+        let full_key = format!("{prefix}.{sub_key}");
+        if let serde_json::Value::Object(nested) = v {
+            flatten_json_object_to_metadata(&full_key, nested, out);
+        } else if let Some(val_str) = json_value_to_meta_string(v) {
+            out.insert(full_key, val_str);
+        }
+    }
+}
+
 pub fn parse_file(
     recipe_path: &str,
     config: &crate::types::Config,
@@ -857,7 +882,8 @@ pub fn parse_file_with_links(
     }
 
     let content = fs::read_to_string(recipe_path)
-        .map_err(|e| format!("Failed to read recipe file: {}", e))?;
+        .map_err(|e| format!("Failed to read recipe file: {}", e))?
+        .replace("\r\n", "\n");
 
     let converter = cooklang::Converter::default();
     let parser = cooklang::CooklangParser::new(cooklang::Extensions::all(), converter.clone());
@@ -874,21 +900,14 @@ pub fn parse_file_with_links(
         } else {
             serde_json::to_string(k).unwrap_or_default()
         };
-        let val_str = if let Some(s) = v.as_str() {
-            s.to_string()
-        } else if let Some(b) = v.as_bool() {
-            b.to_string()
-        } else if let Some(n) = v.as_f64() {
-            n.to_string()
-        } else if let Some(n) = v.as_i64() {
-            n.to_string()
-        } else {
-            serde_json::to_string(v).unwrap_or_default()
-        };
         if let Ok(json_val) = serde_json::to_value(v) {
-            frontmatter.insert(key_str.clone(), json_val);
+            if let serde_json::Value::Object(map) = &json_val {
+                flatten_json_object_to_metadata(&key_str, map, &mut metadata);
+            } else if let Some(val_str) = json_value_to_meta_string(&json_val) {
+                metadata.insert(key_str.clone(), val_str);
+            }
+            frontmatter.insert(key_str, json_val);
         }
-        metadata.insert(key_str, val_str);
     }
 
     info.default_tags = resolve_category_tags(&info.categories, &config.category_tags);
@@ -2293,5 +2312,68 @@ Serve in #ramekins{2-3}, #sheet pan{1—2}, and #mixing bowl{2}.\n",
             .find(|c| c.name == "Dutch oven" && c.optional)
             .unwrap();
         assert_eq!(dutch.note, "heavy-bottomed");
+    }
+
+    #[test]
+    fn test_nested_yaml_frontmatter_and_hard_line_breaks() {
+        let dir = TempDir::new("nested_yaml_hard_breaks");
+        let recipe_path = dir.0.join("Nested.cook");
+        fs::write(
+            &recipe_path,
+            concat!(
+                "---\n",
+                "source:\n",
+                "  name: Serious Eats\n",
+                "  url: https://example.com/r\n",
+                "  author: Kenji\n",
+                "time:\n",
+                "  prep: 15 minutes\n",
+                "  cook: 30 minutes\n",
+                "---\n",
+                "Line A\n",
+                "Line B\n",
+                "\n",
+                "Line 1\\\n",
+                "Line 2\\\r\n",
+                "Line 3\n",
+            ),
+        )
+        .unwrap();
+
+        let parsed = parse_file(&recipe_path.to_string_lossy(), &default_config()).unwrap();
+
+        // Frontmatter preserves nested JSON objects
+        assert!(parsed.frontmatter["source"].is_object());
+        assert_eq!(parsed.frontmatter["source"]["name"], "Serious Eats");
+        assert!(parsed.frontmatter["time"].is_object());
+        assert_eq!(parsed.frontmatter["time"]["prep"], "15 minutes");
+
+        // Flat Metadata flattens nested mappings into dotted keys instead of JSON strings
+        assert!(!parsed.metadata.contains_key("source"));
+        assert!(!parsed.metadata.contains_key("time"));
+        assert_eq!(
+            parsed.metadata.get("source.name").map(String::as_str),
+            Some("Serious Eats")
+        );
+        assert_eq!(
+            parsed.metadata.get("source.url").map(String::as_str),
+            Some("https://example.com/r")
+        );
+        assert_eq!(
+            parsed.metadata.get("source.author").map(String::as_str),
+            Some("Kenji")
+        );
+        assert_eq!(
+            parsed.metadata.get("time.prep").map(String::as_str),
+            Some("15 minutes")
+        );
+        assert_eq!(
+            parsed.metadata.get("time.cook").map(String::as_str),
+            Some("30 minutes")
+        );
+
+        // Soft break collapses to space; LF & CRLF hard breaks become '\n'
+        assert_eq!(parsed.steps[0].directions, "Line A Line B");
+        assert_eq!(parsed.steps[1].directions, "Line 1\nLine 2\nLine 3");
     }
 }

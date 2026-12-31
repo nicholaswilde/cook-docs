@@ -44,7 +44,8 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | `cook.stepsSection`                       | The steps section                                                  |
 | `cook.stepsWithQuotedCommentsSection`     | The steps section with comments in [block quotes][8]               |
 | `cook.stepsWithAdmonishedCommentsSection` | The steps section with comments in [admonitions][9]                |
-| `cook.sourceSection`                      | The source section if `source` exists in Metadata (resolved via `meta` — case-insensitive and `[metadata_aliases]`-aware) |
+| `cook.sourceSection`                      | The source section if `source` (or structured `source.*`) exists in Metadata/Frontmatter (resolved via `meta`) |
+| `cook.descriptionSection`                 | Optional partial rendering `description`/`introduction` metadata wrapped to `WordWrap` (not included in default template) |
 | `cook.commentsSection`                    | The comments section                                               |
 | `cook.metadataSection`                    | The metadata section. This prints all values in `Metadata`         |
 
@@ -64,6 +65,7 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | `cook.stepsWithAdmonishedComments`       | A list of steps with comments as admonitions in between                      |
 | `cook.sourceHeader`                      | Source header                                                                |
 | `cook.source`                            | The `source` as a single unordered list item                                 |
+| `cook.description`                       | Wrapped `description`/`introduction` metadata text                           |
 | `cook.metadataHeader`                    | The `Metadata` header                                                        |
 | `cook.metadata`                          | An unordered list of the `Metadata`.                                         |
 | `cook.commentsHeader`                    | The comments header                                                          |
@@ -89,10 +91,10 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 
 | Function    | Description                                                                   |
 |-------------|-------------------------------------------------------------------------------|
-| `getSource` | Formats a `source` metadata URL into a Markdown link                          |
+| `getSource` | Formats a `source` metadata URL string or structured `{ name, url, author }` map into a Markdown link/label |
 | `sumTimers` | Sums recipe step timers into a total duration string (uses the upper bound for timer ranges; hour totals render as `2 hours 30 minutes`, longer totals as decimal days) |
-| `totalTime` | Uses `total time` / `total_time` / `totaltime` metadata (via `metadata_aliases`) when present, otherwise falls back to `sumTimers` |
-| `meta`      | Resolves a canonical or aliased metadata key (`meta . "serves"`, `meta . "prep_time"`) using built-in + `[metadata_aliases]` groups |
+| `totalTime` | Uses `total time` / `total_time` / `totaltime` / `time required` / `time` / `duration` metadata (via `metadata_aliases`, skipping non-scalar nested `time` maps) when present, otherwise falls back to `sumTimers` |
+| `meta`      | Resolves canonical/aliased metadata keys (`serves`/`yield`, `total_time`/`time required`/`duration`, `prep_time`/`time.prep`, `cook_time`/`time.cook`, `course`/`category`, `description`/`introduction`, `image`/`images`/`picture`/`pictures`, `author`/`source.author`) and dotted nested YAML paths (`meta . "source.url"`) |
 | `toYaml`    | Formats a structured value (list, map, or scalar) as deterministic YAML       |
 | `emoji`     | Looks up an emoji (`emoji "ingredient" .Name`, `emoji "cookware" .Name`, `emoji "title" .Info.RecipeName`, `emoji "category" "breads"`, or `emoji .Name`) |
 | `ingredientEmoji` | Looks up an ingredient emoji shortcode or Unicode glyph (or `""` if unmapped) |
@@ -100,12 +102,12 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | `titleEmoji` | Resolves a recipe header emoji from title mappings or `[emoji.categories]` fallback (`titleEmoji .`, `titleEmoji .Info.RecipeName`, or `titleEmoji .Info.RecipeName .Info.Categories`); returns `""` when title already starts with an emoji |
 | `toGrams`   | Converts volumetric measurements (using `weights_file`) and imperial mass units (`oz`, `lb`) directly to rounded grams (`toGrams .Amount .Name`), converting both bounds for numeric ranges (e.g. `1-2 cups` -> `120-240`) |
 | `linkRecipe` | Cross-links an ingredient/recipe name to `[Name](relative/path.md)` (excluding self-links) |
-| `scale`     | Scales a recipe, ingredient list, amount, number, or fraction/range string (`scale 0.5 .Ingredients`), leaving fixed (`=`) quantities unscaled and accepting `-`, `–`, or `—` ranges |
+| `scale`     | Scales a recipe, ingredient list, amount, number, or fraction/range string (`scale 0.5 .Ingredients`), leaving fixed (`=`) quantities unscaled, accepting `-`, `–`, or `—` ranges, and preserving trailing units on `servings` (`6 portions` × 2 -> `12 portions`) |
 | `lower`     | Converts a string to lowercase                                                |
 | `replace`   | Replaces substrings (`replace old new str`)                                   |
 | `round`     | Rounds a numeric value to specified decimal places                            |
 | `add1`      | Adds `1` to an integer (useful for 1-based step numbering)                    |
-| `wrap`      | Word-wraps text to a specified line width                                     |
+| `wrap`      | Word-wraps text to a specified line width and emits Markdown hard breaks (`\`) for explicit Cooklang `\` line breaks |
 | `indent`    | Indents lines by a specified number of spaces                                 |
 
 See [`src/document.rs`][6] for how each built-in template and helper function is defined.

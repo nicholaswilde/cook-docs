@@ -189,8 +189,8 @@ Auto-discovered (unless `-C/--config` or `COOK_DOCS_CONFIG` is given) in order: 
 
 ### Built-in Named Templates
 
-- **Sections:** `cook.headerSection`, `cook.imageSection`, `cook.lazyImageSection`, `cook.tableSection`, `cook.ingredientsSection`, `cook.cookwareSection` (auto-omitted when empty), `cook.stepsSection` (renders named `Sections`), `cook.notesSection` (auto-omitted when empty), `cook.stepsWithQuotedCommentsSection`, `cook.stepsWithAdmonishedCommentsSection`, `cook.sourceSection`, `cook.commentsSection`, `cook.metadataSection`.
-- **Components:** `cook.ingredientsHeader`, `cook.ingredients` (includes `.Note` prep notes and `(optional)` for `@?`), `cook.cookwareHeader`, `cook.cookware` (includes `.Note` notes and `(optional)` for `#?`), `cook.stepsHeader`, `cook.steps`, `cook.notesHeader`, `cook.notes`, `cook.stepsWithQuotedCommentsHeader`, `cook.stepsWithQuotedComments`, `cook.stepsWithAdmonishedCommentsHeader`, `cook.stepsWithAdmonishedComments`, `cook.sourceHeader`, `cook.source`, `cook.metadataHeader`, `cook.metadata`, `cook.commentsHeader`, `cook.comments`.
+- **Sections:** `cook.headerSection`, `cook.imageSection`, `cook.lazyImageSection`, `cook.tableSection`, `cook.ingredientsSection`, `cook.cookwareSection` (auto-omitted when empty), `cook.stepsSection` (renders named `Sections`), `cook.notesSection` (auto-omitted when empty), `cook.stepsWithQuotedCommentsSection`, `cook.stepsWithAdmonishedCommentsSection`, `cook.sourceSection`, `cook.descriptionSection` (optional), `cook.commentsSection`, `cook.metadataSection`.
+- **Components:** `cook.ingredientsHeader`, `cook.ingredients` (includes `.Note` prep notes and `(optional)` for `@?`), `cook.cookwareHeader`, `cook.cookware` (includes `.Note` notes and `(optional)` for `#?`), `cook.stepsHeader`, `cook.steps` (preserves Cooklang `\` hard line breaks in Markdown), `cook.notesHeader`, `cook.notes`, `cook.stepsWithQuotedCommentsHeader`, `cook.stepsWithQuotedComments`, `cook.stepsWithAdmonishedCommentsHeader`, `cook.stepsWithAdmonishedComments`, `cook.sourceHeader`, `cook.source`, `cook.description`, `cook.metadataHeader`, `cook.metadata`, `cook.commentsHeader`, `cook.comments`.
 
 ### Registered Template Functions
 
@@ -205,7 +205,7 @@ Auto-discovered (unless `-C/--config` or `COOK_DOCS_CONFIG` is given) in order: 
 - **`Info`**: `RecipeName`, `RecipeSlug`, `RecipeFilePath`, `NewRecipeFilePath`, `ImageFileName`, `ImageFilePath`, `ImageSlug`, `RelRoot`, `Categories`, `DefaultTags`, `Tags`.
 - **`Sections` / `Notes`**: `== Section ==` headers (`Name`, `Steps`, `Notes`) and standalone `> note` lines.
 - **`Ingredients` / `Cookware`**: Aggregated and deduplicated recipe-wide lists keyed by `(name, optional)` (with `Note` prep notes, `Optional` flag for `@?`/`#?`, `Amount.Fixed` for `=` non-scaling quantities, cookware range summing, and cookware alias display in step directions) alongside per-step `Steps[*].Ingredients`, `Steps[*].Cookware`, `Steps[*].Timers` (with `Duration` upper bound and `DurationRaw` string), `Steps[*].Directions`, and `Steps[*].Comments`.
-- **`Metadata` / `Frontmatter`**: Flat string map (`Metadata`) plus typed YAML/Cooklang frontmatter (`Frontmatter`), resolved consistently via built-in and `[metadata_aliases]` groups.
+- **`Metadata` / `Frontmatter`**: Flattened dotted string map (`Metadata`, e.g. `source.url`, `time.prep`) plus typed YAML/Cooklang frontmatter (`Frontmatter`), resolved via expanded canonical aliases and dotted lookup in `meta`/`getSource`; `scale` preserves trailing unit suffixes on `servings` (e.g. `6 portions` -> `12 portions`).
 
 ---
 
