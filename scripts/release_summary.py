@@ -1,11 +1,49 @@
 #!/usr/bin/env python3
-"""Generate categorized GitHub release notes from Conventional Commits."""
+"""Generate detailed GitHub release notes with issue and PR links."""
 
 import argparse
+import json
 import os
 import re
 import subprocess
 import tempfile
+
+COMMIT_PREFIX_RE = re.compile(r"^(\w+)(?:\(([^)]+)\))?!?:\s*(.*)$")
+BRACKET_PREFIX_RE = re.compile(r"^\[([a-zA-Z_-]+)\]\s*:?\s*(.*)$")
+ISSUE_REF_RE = re.compile(r"(?<!\[)#(\d+)\b")
+CLOSING_REF_RE = re.compile(r"(?i)\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s+#(\d+)\b")
+MERGE_PR_RE = re.compile(r"^Merge pull request #(\d+)\b")
+SQUASH_PR_RE = re.compile(r"\(#(\d+)\)\s*$")
+UMBRELLA_SUBJECT_RE = re.compile(r"(?i)\b(?:waves?\s+\d|open issues)\b")
+TRAILER_LINE_RE = re.compile(
+    r"(?i)^(?:(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s+#\d+|signed-off-by:|co-authored-by:|reviewed-by:)"
+)
+
+TYPE_TO_SECTION = {
+    "feat": "feat",
+    "feature": "feat",
+    "enhancement": "feat",
+    "fix": "fix",
+    "bug": "fix",
+    "refactor": "improve",
+    "perf": "improve",
+    "performance": "improve",
+    "style": "improve",
+    "docs": "docs",
+    "doc": "docs",
+    "documentation": "docs",
+}
+
+LABEL_TO_SECTION = {
+    "bug": "fix",
+    "documentation": "docs",
+    "docs": "docs",
+    "perf": "improve",
+    "performance": "improve",
+    "refactor": "improve",
+    "enhancement": "feat",
+    "feature": "feat",
+}
 
 
 def run_cmd(args: list[str]) -> str:
@@ -23,6 +61,17 @@ def get_repo_slug() -> str:
     except Exception:
         pass
     return "nicholaswilde/cook-docs"
+
+
+def capitalize_msg(msg: str) -> str:
+    """Uppercase first character when plain lowercase prose, preserving identifiers."""
+    msg = msg.strip()
+    if not msg or not msg[0].islower():
+        return msg
+    first_word = msg.split(maxsplit=1)[0]
+    if "_" in first_word or any(ch.isupper() for ch in first_word[1:]):
+        return msg
+    return msg[0].upper() + msg[1:]
 
 
 def format_special_thanks(thanks: str | None, reason: str | None = None) -> str | None:
@@ -71,14 +120,218 @@ def resolve_git_range(raw_range: str | None) -> tuple[str, str]:
     return f"{all_tags[1]}..{all_tags[0]}", all_tags[0]
 
 
+def parse_commits(git_range: str) -> list[dict[str, str]]:
+    """Return list of commits (hash, subject, body) in git_range."""
+    raw = run_cmd(["git", "log", "--format=%H%x1f%s%x1f%b%x1e", git_range])
+    commits: list[dict[str, str]] = []
+    for record in raw.split("\x1e"):
+        record = record.strip("\r\n")
+        if not record:
+            continue
+        parts = record.split("\x1f", 2)
+        if len(parts) < 3:
+            continue
+        commits.append(
+            {
+                "hash": parts[0].strip(),
+                "subject": parts[1].strip(),
+                "body": parts[2].strip(),
+            }
+        )
+    return commits
+
+
+def extract_pr_numbers(subject: str) -> list[int]:
+    """Extract PR numbers from merge commits or squash-merge subjects."""
+    nums: list[int] = []
+    merge_match = MERGE_PR_RE.match(subject)
+    if merge_match:
+        nums.append(int(merge_match.group(1)))
+    squash_match = SQUASH_PR_RE.search(subject)
+    if squash_match:
+        num = int(squash_match.group(1))
+        if num not in nums:
+            nums.append(num)
+    return nums
+
+
+def extract_issue_numbers(subject: str, body: str, pr_numbers: set[int]) -> list[int]:
+    """Collect unique issue numbers referenced in commit subject/body, excluding PRs."""
+    seen: set[int] = set()
+    ordered: list[int] = []
+    combined = f"{subject}\n{body}"
+    for pattern in (CLOSING_REF_RE, ISSUE_REF_RE):
+        for match in pattern.finditer(combined):
+            num = int(match.group(1))
+            if num in pr_numbers or num in seen:
+                continue
+            seen.add(num)
+            ordered.append(num)
+    return ordered
+
+
+def fetch_github_items(repo_slug: str, numbers: list[int]) -> dict[int, dict]:
+    """Batch-fetch GitHub issue and PR metadata via gh api graphql."""
+    if not numbers or "/" not in repo_slug:
+        return {}
+    owner, name = repo_slug.split("/", 1)
+    unique_nums = sorted(set(numbers))
+    items: dict[int, dict] = {}
+    chunk_size = 50
+    for idx in range(0, len(unique_nums), chunk_size):
+        chunk = unique_nums[idx : idx + chunk_size]
+        fields = [
+            (
+                f"n{num}: issueOrPullRequest(number: {num}) {{ "
+                "__typename "
+                "... on Issue { number title url labels(first: 10) { nodes { name } } } "
+                "... on PullRequest { number title url } "
+                "}"
+            )
+            for num in chunk
+        ]
+        query = (
+            f'query {{ repository(owner: "{owner}", name: "{name}") {{ '
+            + " ".join(fields)
+            + " } }"
+        )
+        try:
+            output = run_cmd(["gh", "api", "graphql", "-f", f"query={query}"])
+            payload = json.loads(output)
+            repo_data = payload.get("data", {}).get("repository", {})
+            for node in repo_data.values():
+                if not node or "number" not in node:
+                    continue
+                items[int(node["number"])] = node
+        except Exception:
+            return {}
+    return items
+
+
+def item_url(
+    num: int,
+    repo_slug: str,
+    gh_items: dict[int, dict],
+    pr_numbers: set[int],
+) -> str:
+    """Return canonical GitHub URL for an issue or pull request number."""
+    node = gh_items.get(num)
+    if node and node.get("url"):
+        return str(node["url"])
+    kind = "pull" if num in pr_numbers else "issues"
+    return f"https://github.com/{repo_slug}/{kind}/{num}"
+
+
+def linkify_refs(
+    text: str,
+    repo_slug: str,
+    gh_items: dict[int, dict],
+    pr_numbers: set[int],
+) -> str:
+    """Replace unlinked #N references with clickable Markdown links."""
+
+    def repl(match: re.Match[str]) -> str:
+        num = int(match.group(1))
+        url = item_url(num, repo_slug, gh_items, pr_numbers)
+        return f"[#{num}]({url})"
+
+    return ISSUE_REF_RE.sub(repl, text)
+
+
+def classify_issue(issue: dict, fallback_section: str) -> tuple[str, str | None, str]:
+    """Return (section, scope, description) for a GitHub issue node."""
+    title = str(issue.get("title", "")).strip()
+    section: str | None = None
+    scope: str | None = None
+    desc = title
+
+    bracket_match = BRACKET_PREFIX_RE.match(title)
+    if bracket_match:
+        tag = bracket_match.group(1).lower()
+        if tag in TYPE_TO_SECTION:
+            section = TYPE_TO_SECTION[tag]
+            desc = bracket_match.group(2).strip()
+    else:
+        conv_match = COMMIT_PREFIX_RE.match(title)
+        if conv_match:
+            type_str, conv_scope, rest = conv_match.groups()
+            mapped = TYPE_TO_SECTION.get(type_str.lower())
+            if mapped:
+                section = mapped
+                scope = conv_scope.strip() if conv_scope else None
+                desc = rest.strip()
+
+    if section is None:
+        labels = [
+            str(n.get("name", "")).lower()
+            for n in issue.get("labels", {}).get("nodes", [])
+        ]
+        for label in labels:
+            if label in LABEL_TO_SECTION:
+                section = LABEL_TO_SECTION[label]
+                break
+
+    if section is None:
+        section = fallback_section
+
+    return section, scope, capitalize_msg(desc)
+
+
+def format_entry(scope: str | None, desc: str) -> str:
+    """Format a Markdown bullet with optional inline scope."""
+    if scope:
+        return f"- `{scope}`: {desc}"
+    return f"- {desc}"
+
+
+def extract_body_bullets(body: str) -> list[str]:
+    """Extract descriptive bullet lines from a commit body, skipping trailers."""
+    bullets: list[str] = []
+    for raw_line in body.splitlines():
+        line = raw_line.strip()
+        if not line or TRAILER_LINE_RE.match(line):
+            continue
+        if line.startswith("- ") or line.startswith("* "):
+            content = line[2:].strip()
+            if content and not TRAILER_LINE_RE.match(content):
+                bullets.append(content)
+    return bullets
+
+
 def build_release_notes(
     git_range: str,
     repo_slug: str,
     thanks: str | None = None,
     thanks_reason: str | None = None,
+    use_gh: bool = True,
 ) -> str:
-    """Categorize commits in git_range into Markdown release notes."""
-    log_output = run_cmd(["git", "log", "--pretty=format:- %s", git_range])
+    """Categorize commits, issues, and PRs in git_range into detailed Markdown release notes."""
+    commits = parse_commits(git_range)
+
+    pr_numbers: set[int] = set()
+    all_numbers: list[int] = []
+    commit_meta: list[tuple[dict[str, str], list[int], list[int]]] = []
+
+    for commit in commits:
+        subject = commit["subject"]
+        body = commit["body"]
+        prs = extract_pr_numbers(subject)
+        pr_numbers.update(prs)
+        issues = extract_issue_numbers(subject, body, pr_numbers)
+        all_numbers.extend(prs)
+        all_numbers.extend(issues)
+        commit_meta.append((commit, prs, issues))
+
+    # Re-filter any issue number that turned out to be a PR in another commit
+    commit_meta = [
+        (c, prs, [n for n in issues if n not in pr_numbers])
+        for c, prs, issues in commit_meta
+    ]
+
+    gh_items = fetch_github_items(repo_slug, all_numbers) if use_gh else {}
+    for num, node in gh_items.items():
+        if node.get("__typename") == "PullRequest":
+            pr_numbers.add(num)
 
     sections: dict[str, list[str]] = {
         "feat": [],
@@ -86,32 +339,68 @@ def build_release_notes(
         "improve": [],
         "docs": [],
     }
+    emitted_issues: set[int] = set()
 
-    for line in log_output.splitlines():
-        if "conductor" in line.lower() or "checkpoint" in line.lower():
+    for commit, _prs, issues in commit_meta:
+        subject = commit["subject"]
+        body = commit["body"]
+        if MERGE_PR_RE.match(subject):
+            continue
+        if "conductor" in subject.lower() or "checkpoint" in subject.lower():
             continue
 
-        match = re.match(r"- (\w+)(\([^)]+\))?:\s*(.*)", line)
+        match = COMMIT_PREFIX_RE.match(subject)
         if not match:
             continue
 
         type_str, scope, msg = match.groups()
-        msg = msg.strip()
-        msg = msg[0].upper() + msg[1:] if msg else msg
+        fallback_section = TYPE_TO_SECTION.get(type_str.lower())
+        if not fallback_section:
+            continue
 
-        if scope:
-            entry = f"- `{scope[1:-1]}`: {msg}"
-        else:
-            entry = f"- {msg}"
+        real_issues = [n for n in issues if n not in pr_numbers]
+        body_bullets = extract_body_bullets(body)
+        is_umbrella = len(real_issues) >= 2 or (
+            bool(UMBRELLA_SUBJECT_RE.search(subject)) and (real_issues or body_bullets)
+        )
 
-        if type_str == "feat":
-            sections["feat"].append(entry)
-        elif type_str == "fix":
-            sections["fix"].append(entry)
-        elif type_str in {"refactor", "perf", "style"}:
-            sections["improve"].append(entry)
-        elif type_str == "docs":
-            sections["docs"].append(entry)
+        if is_umbrella:
+            resolved = [
+                gh_items[n]
+                for n in sorted(set(real_issues))
+                if n in gh_items and gh_items[n].get("__typename") == "Issue"
+            ]
+            if resolved:
+                for issue in resolved:
+                    num = int(issue["number"])
+                    if num in emitted_issues:
+                        continue
+                    emitted_issues.add(num)
+                    sec, i_scope, i_desc = classify_issue(issue, fallback_section)
+                    url = item_url(num, repo_slug, gh_items, pr_numbers)
+                    sections[sec].append(
+                        format_entry(i_scope, f"{i_desc} ([#{num}]({url}))")
+                    )
+                continue
+
+            if body_bullets:
+                for bullet in body_bullets:
+                    linked = linkify_refs(bullet, repo_slug, gh_items, pr_numbers)
+                    sections[fallback_section].append(
+                        format_entry(scope, capitalize_msg(linked))
+                    )
+                continue
+
+        desc = linkify_refs(capitalize_msg(msg), repo_slug, gh_items, pr_numbers)
+        for num in real_issues:
+            if num in emitted_issues:
+                continue
+            if f"[#{num}](" not in desc:
+                url = item_url(num, repo_slug, gh_items, pr_numbers)
+                desc = f"{desc} ([#{num}]({url}))"
+            emitted_issues.add(num)
+
+        sections[fallback_section].append(format_entry(scope, desc))
 
     summary: list[str] = []
     headers = [
@@ -123,6 +412,17 @@ def build_release_notes(
     for key, header in headers:
         if sections[key]:
             summary.append(f"{header}\n\n" + "\n".join(sections[key]) + "\n")
+
+    if pr_numbers:
+        pr_lines: list[str] = []
+        for num in sorted(pr_numbers):
+            url = item_url(num, repo_slug, gh_items, pr_numbers)
+            node = gh_items.get(num)
+            if node and node.get("title"):
+                pr_lines.append(f"- [#{num}]({url}): {str(node['title']).strip()}")
+            else:
+                pr_lines.append(f"- [#{num}]({url})")
+        summary.append("### 🔀 **Pull Requests**\n\n" + "\n".join(pr_lines) + "\n")
 
     thanks_entry = format_special_thanks(thanks, thanks_reason)
     if thanks_entry:
@@ -170,6 +470,11 @@ def main() -> None:
         help="Print summary without updating GitHub release",
     )
     parser.add_argument(
+        "--no-gh",
+        action="store_true",
+        help="Skip GitHub GraphQL lookup and build notes from git commit bodies only",
+    )
+    parser.add_argument(
         "--draft",
         action="store_true",
         help="Explicitly mark the release as a draft when editing",
@@ -186,7 +491,13 @@ def main() -> None:
     git_range, latest = resolve_git_range(raw_range)
 
     print(f"Using range: {git_range}")
-    notes = build_release_notes(git_range, repo_slug, args.thanks, args.thanks_reason)
+    notes = build_release_notes(
+        git_range,
+        repo_slug,
+        args.thanks,
+        args.thanks_reason,
+        use_gh=not args.no_gh,
+    )
 
     if args.dry_run:
         print("Dry run summary output:\n")
@@ -211,7 +522,9 @@ def main() -> None:
             url = run_cmd(edit_cmd)
             print(f"Release updated: {url}")
         except Exception as err:
-            print(f"Failed to edit release ({err}), attempting to create draft pre-release...")
+            print(
+                f"Failed to edit release ({err}), attempting to create draft pre-release..."
+            )
             try:
                 title = latest.lstrip("v")
                 url = run_cmd(
