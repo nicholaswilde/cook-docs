@@ -214,6 +214,11 @@ pub fn build_cli() -> Command {
             .action(ArgAction::SetTrue)
             .conflicts_with("link-in-steps")
             .help("disable link_in_steps configured in config file or environment"))
+        .arg(Arg::new("note-style")
+            .long("note-style")
+            .global(true)
+            .value_name("STYLE")
+            .help("how Cooklang '>' notes render: section, admonition, or inline-admonition"))
         .arg(Arg::new("required-metadata")
             .long("required-metadata")
             .global(true)
@@ -300,14 +305,14 @@ pub fn build_cli() -> Command {
                     Arg::new("check-recipes")
                         .long("check-recipes")
                         .action(ArgAction::SetTrue)
-                        .help("Validate recipe syntax, companion images, required metadata, emoji mappings, and ignored ingredients"),
+                        .help("Validate recipe syntax, companion images, required metadata, emoji mappings, ignored ingredients, and recipe references"),
                 )
                 .arg(
                     Arg::new("only")
                         .long("only")
                         .value_name("CATEGORIES")
                         .action(ArgAction::Append)
-                        .help("Comma-separated recipe check categories to run (syntax,images,metadata,emojis,ignored,nav)"),
+                        .help("Comma-separated recipe check categories to run (syntax,images,metadata,emojis,ignored,references,nav)"),
                 )
                 .arg(
                     Arg::new("strict")
@@ -606,6 +611,8 @@ struct ConfigFile {
     pub nav_ignore: Option<Vec<String>>,
     #[serde(alias = "merge")]
     pub merge: Option<bool>,
+    #[serde(alias = "note-style", alias = "note_style", alias = "noteStyle")]
+    pub note_style: Option<String>,
 }
 
 fn parse_csv_list(raw: &str) -> Vec<String> {
@@ -836,6 +843,9 @@ pub fn reload_config_from_file(base: &Config, path: &Path) -> Result<Config, Str
     if let Some(val) = cf.merge {
         cfg.merge = val;
     }
+    if let Some(val) = cf.note_style {
+        cfg.note_style = normalize_note_style(&val)?;
+    }
     Ok(cfg)
 }
 
@@ -904,7 +914,7 @@ where
                 let parts = parse_csv_list(raw_arg);
                 if parts.is_empty() {
                     return Err(
-                        "Empty --only value: expected one or more of syntax, images, metadata, emojis, ignored, nav"
+                        "Empty --only value: expected one or more of syntax, images, metadata, emojis, ignored, references, nav"
                             .to_string(),
                     );
                 }
@@ -1230,6 +1240,12 @@ where
         if let Some(val) = config_file.merge {
             config.merge = val;
         }
+        if let Some(val) = config_file.note_style {
+            match normalize_note_style(&val) {
+                Ok(style) => config.note_style = style,
+                Err(e) => return (resolved_path, Err(e)),
+            }
+        }
     }
 
     // 4. Merge environment variables
@@ -1345,6 +1361,12 @@ where
     if let Some(val) = env_get("COOK_DOCS_CANONICAL_ALIAS_TEXT") {
         match parse_bool_env("COOK_DOCS_CANONICAL_ALIAS_TEXT", &val) {
             Ok(b) => config.canonical_alias_text = b,
+            Err(e) => return (resolved_path, Err(e)),
+        }
+    }
+    if let Some(val) = env_get("COOK_DOCS_NOTE_STYLE") {
+        match normalize_note_style(&val) {
+            Ok(style) => config.note_style = style,
             Err(e) => return (resolved_path, Err(e)),
         }
     }
@@ -1520,6 +1542,12 @@ where
     if matches.value_source("force") == Some(clap::parser::ValueSource::CommandLine) {
         config.force = matches.get_flag("force");
     }
+    if let Some(val) = matches.get_one::<String>("note-style") {
+        match normalize_note_style(val) {
+            Ok(style) => config.note_style = style,
+            Err(e) => return (resolved_path, Err(e)),
+        }
+    }
     if let Some(files) = matches.get_many::<String>("files") {
         config.recipe_files = files.cloned().collect();
     }
@@ -1576,6 +1604,17 @@ where
 
 fn normalize_ext(raw: &str) -> String {
     raw.trim().trim_start_matches('.').to_ascii_lowercase()
+}
+
+pub fn normalize_note_style(raw: &str) -> Result<String, String> {
+    let norm = raw.trim().to_ascii_lowercase().replace('_', "-");
+    match norm.as_str() {
+        "section" | "admonition" | "inline-admonition" => Ok(norm),
+        _ => Err(format!(
+            "Invalid note_style '{}': expected one of section, admonition, inline-admonition",
+            raw.trim()
+        )),
+    }
 }
 
 fn parse_ext_map(raw: &str) -> Result<std::collections::BTreeMap<String, String>, String> {
@@ -3401,6 +3440,53 @@ jpeg = "webp"
         )
         .unwrap_err();
         assert!(err.contains("--docs-dir"), "err: {err}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_note_style_cli_env_config_and_validation() {
+        let dir = std::env::temp_dir().join(format!("cook_docs_note_style_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cfg_path = dir.join(".cookdocs.toml");
+        fs::write(&cfg_path, "note_style = \"admonition\"\n").unwrap();
+
+        // Default without config file
+        let default_cfg = load_config_with(&["cook-docs"], &[], |_| None).unwrap();
+        assert_eq!(default_cfg.note_style, "section");
+
+        // Config file value
+        let from_file =
+            load_config_with(&["cook-docs"], std::slice::from_ref(&cfg_path), |_| None).unwrap();
+        assert_eq!(from_file.note_style, "admonition");
+
+        // Env overrides config file (case/underscore normalized)
+        let from_env = load_config_with(&["cook-docs"], std::slice::from_ref(&cfg_path), |k| {
+            (k == "COOK_DOCS_NOTE_STYLE").then(|| "inline_admonition".to_string())
+        })
+        .unwrap();
+        assert_eq!(from_env.note_style, "inline-admonition");
+
+        // CLI overrides env and config file
+        let from_cli = load_config_with(
+            &["cook-docs", "--note-style", "section"],
+            std::slice::from_ref(&cfg_path),
+            |k| (k == "COOK_DOCS_NOTE_STYLE").then(|| "inline-admonition".to_string()),
+        )
+        .unwrap();
+        assert_eq!(from_cli.note_style, "section");
+
+        // Invalid value returns Err across CLI, env, and config
+        let err_cli =
+            load_config_with(&["cook-docs", "--note-style", "bogus"], &[], |_| None).unwrap_err();
+        assert!(err_cli.contains("note_style"), "err: {err_cli}");
+
+        let err_env = load_config_with(&["cook-docs"], &[], |k| {
+            (k == "COOK_DOCS_NOTE_STYLE").then(|| "bogus".to_string())
+        })
+        .unwrap_err();
+        assert!(err_env.contains("note_style"), "err: {err_env}");
 
         let _ = fs::remove_dir_all(&dir);
     }

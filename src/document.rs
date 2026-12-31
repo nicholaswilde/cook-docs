@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 struct ActiveRenderContext {
     resources: Arc<RenderResources>,
+    current_recipe_path: PathBuf,
     current_output_path: PathBuf,
+    config: crate::types::Config,
 }
 
 thread_local! {
@@ -20,11 +22,26 @@ struct RenderContextGuard {
 }
 
 impl RenderContextGuard {
+    #[cfg(test)]
     fn enter(resources: Arc<RenderResources>, current_output_path: PathBuf) -> Self {
         let previous = RENDER_CTX.with(|cell| {
             cell.borrow_mut().replace(ActiveRenderContext {
                 resources,
+                current_recipe_path: PathBuf::new(),
                 current_output_path,
+                config: crate::types::Config::default(),
+            })
+        });
+        Self { previous }
+    }
+
+    fn enter_for_recipe(resources: Arc<RenderResources>, recipe: &Recipe) -> Self {
+        let previous = RENDER_CTX.with(|cell| {
+            cell.borrow_mut().replace(ActiveRenderContext {
+                resources,
+                current_recipe_path: PathBuf::from(&recipe.info.recipe_file_path),
+                current_output_path: PathBuf::from(&recipe.info.new_recipe_file_path),
+                config: recipe.config.clone(),
             })
         });
         Self { previous }
@@ -83,17 +100,17 @@ fn get_ingredients_template() -> String {
         "{{ if .Amount.QuantityRaw }}{{ .Amount.QuantityRaw }}{{ else }}{{ round .Amount.Quantity 2 }}{{ end }}",
         "{{ if .Amount.Unit }} {{ .Amount.Unit }}{{ end }}",
         "{{ with toGrams .Amount .Name }} ({{ . }} g){{ end }} ",
-        "{{ linkRecipe .Name }}{{ if .Note }}, {{ .Note }}{{ end }}",
+        "{{ linkRecipe .Name .Reference }}{{ if .Note }}, {{ .Note }}{{ end }}",
         "{{ else if .Amount.Quantity }}",
         "{{ round .Amount.Quantity 2 }}",
         "{{ if .Amount.Unit }} {{ .Amount.Unit }}{{ end }}",
         "{{ with toGrams .Amount .Name }} ({{ . }} g){{ end }} ",
-        "{{ linkRecipe .Name }}{{ if .Note }}, {{ .Note }}{{ end }}",
+        "{{ linkRecipe .Name .Reference }}{{ if .Note }}, {{ .Note }}{{ end }}",
         "{{ else if .Amount.QuantityRaw }}",
-        "{{ if .Amount.Unit }}{{ .Amount.QuantityRaw }} {{ .Amount.Unit }} {{ linkRecipe .Name }}{{ if .Note }}, {{ .Note }}{{ end }}",
-        "{{ else }}{{ linkRecipe .Name }} ({{ .Amount.QuantityRaw }}){{ if .Note }}, {{ .Note }}{{ end }}{{ end }}",
+        "{{ if .Amount.Unit }}{{ .Amount.QuantityRaw }} {{ .Amount.Unit }} {{ linkRecipe .Name .Reference }}{{ if .Note }}, {{ .Note }}{{ end }}",
+        "{{ else }}{{ linkRecipe .Name .Reference }} ({{ .Amount.QuantityRaw }}){{ if .Note }}, {{ .Note }}{{ end }}{{ end }}",
         "{{ else }}",
-        "{{ linkRecipe .Name }}{{ if .Note }}, {{ .Note }}{{ end }}",
+        "{{ linkRecipe .Name .Reference }}{{ if .Note }}, {{ .Note }}{{ end }}",
         "{{ end }}{{ if .Optional }} (optional){{ end }}"
     );
     let mut s = String::new();
@@ -149,6 +166,28 @@ fn build_steps_template(name: &str, step_suffix: &str) -> String {
     s.push_str(&format!(
         r#"{{{{ define "{name}" }}}}{{{{ if .Sections }}}}{{{{ range $sec := .Sections }}}}"#
     ));
+    s.push_str(r#"{{ if and (eq $.Config.NoteStyle "inline-admonition") $sec.Items }}"#);
+    s.push_str(r#"{{ if $sec.Name }}"#);
+    s.push_str("\n\n### {{ $sec.Name }}");
+    s.push_str(r#"{{ range $item := $sec.Items }}"#);
+    s.push_str(r#"{{ if eq $item.Kind "note" }}"#);
+    s.push_str("\n\n{{ admonition $item.Note }}");
+    s.push_str(r#"{{ else }}{{ $s := $item.Step }}"#);
+    s.push_str("\n\n#### Step {{ $item.StepNumber }}\n\n");
+    s.push_str(r#"{{ wrap $.Config.WordWrap $s.Directions }}"#);
+    s.push_str(step_suffix);
+    s.push_str(r#"{{ end }}{{- end }}"#);
+    s.push_str(r#"{{ else }}"#);
+    s.push_str(r#"{{ range $item := $sec.Items }}"#);
+    s.push_str(r#"{{ if eq $item.Kind "note" }}"#);
+    s.push_str("\n\n{{ admonition $item.Note }}");
+    s.push_str(r#"{{ else }}{{ $s := $item.Step }}"#);
+    s.push_str("\n\n### Step {{ $item.StepNumber }}\n\n");
+    s.push_str(r#"{{ wrap $.Config.WordWrap $s.Directions }}"#);
+    s.push_str(step_suffix);
+    s.push_str(r#"{{ end }}{{- end }}"#);
+    s.push_str(r#"{{ end }}"#);
+    s.push_str(r#"{{ else }}"#);
     s.push_str(r#"{{ if $sec.Name }}"#);
     s.push_str("\n\n### {{ $sec.Name }}");
     s.push_str(r#"{{ range $i, $s := $sec.Steps }}"#);
@@ -162,7 +201,7 @@ fn build_steps_template(name: &str, step_suffix: &str) -> String {
     s.push_str(r#"{{ wrap $.Config.WordWrap $s.Directions }}"#);
     s.push_str(step_suffix);
     s.push_str(r#"{{- end }}"#);
-    s.push_str(r#"{{ end }}{{- end }}"#);
+    s.push_str(r#"{{ end }}{{ end }}{{- end }}"#);
     s.push_str(r#"{{ else }}{{ range $i, $s := .Steps }}"#);
     s.push_str("\n\n### Step {{ add1 $i }}\n\n");
     s.push_str(r#"{{ wrap $.Config.WordWrap $s.Directions }}"#);
@@ -180,11 +219,18 @@ fn get_steps_template() -> String {
 
 fn get_notes_template() -> String {
     let mut s = String::new();
-    s.push_str(r#"{{ define "cook.notesHeader" }}## :memo: Notes{{ end }}"#);
-    s.push_str(r#"{{ define "cook.notes" }}{{ range .Notes }}"#);
+    s.push_str(r#"{{ define "cook.sectionNotes" }}{{ range .Notes }}"#);
     s.push_str("\n\n{{ . }}");
     s.push_str(r#"{{ end }}{{ end }}"#);
-    s.push_str(r#"{{ define "cook.notesSection" }}{{ if .Notes }}"#);
+    s.push_str(r#"{{ define "cook.notesHeader" }}## :memo: Notes{{ end }}"#);
+    s.push_str(r#"{{ define "cook.notes" }}{{ range .Notes }}"#);
+    s.push_str("\n\n");
+    s.push_str(
+        r#"{{ if eq $.Config.NoteStyle "admonition" }}{{ admonition . }}{{ else }}{{ . }}{{ end }}{{ end }}{{ end }}"#,
+    );
+    s.push_str(
+        r#"{{ define "cook.notesSection" }}{{ if and .Notes (ne $.Config.NoteStyle "inline-admonition") }}"#,
+    );
     s.push_str("\n\n");
     s.push_str(
         r#"{{ template "cook.notesHeader" . }}{{ template "cook.notes" . }}{{ end }}{{ end }}"#,
@@ -246,12 +292,75 @@ fn get_comments_template() -> String {
     s
 }
 
+fn get_description_template() -> String {
+    let mut s = String::new();
+    s.push_str(
+        r#"{{ define "cook.description" }}{{ with meta . "description" }}{{ wrap $.Config.WordWrap . }}{{ end }}{{ end }}"#,
+    );
+    s.push_str(
+        r#"{{ define "cook.descriptionSection" }}{{ if meta . "description" }}{{ template "cook.description" . }}{{ end }}{{ end }}"#,
+    );
+    s
+}
+
 fn get_source(source: &str) -> String {
     if (source.starts_with("http://") || source.starts_with("https://")) && !source.contains(' ') {
         format!("<{}>", source)
     } else {
         source.to_string()
     }
+}
+
+fn format_source_fields(
+    name: Option<&str>,
+    url: Option<&str>,
+    author: Option<&str>,
+    wrap_bare_url: bool,
+) -> Option<String> {
+    fn clean(opt: Option<&str>) -> Option<&str> {
+        opt.map(str::trim).filter(|s| !s.is_empty())
+    }
+    match (clean(name), clean(url), clean(author)) {
+        (Some(n), Some(u), _) => Some(format!("[{n}]({u})")),
+        (None, Some(u), Some(a)) => Some(format!("[{a}]({u})")),
+        (None, Some(u), None) => Some(if wrap_bare_url {
+            get_source(u)
+        } else {
+            u.to_string()
+        }),
+        (Some(n), None, Some(a)) => Some(format!("{n} ({a})")),
+        (Some(n), None, None) => Some(n.to_string()),
+        (None, None, Some(a)) => Some(a.to_string()),
+        (None, None, None) => None,
+    }
+}
+
+fn format_source_map(
+    map: &std::collections::HashMap<String, Value>,
+    wrap_bare_url: bool,
+) -> Option<String> {
+    let field = |target: &str| -> Option<String> {
+        map.iter().find_map(|(k, v)| {
+            if !k.trim().eq_ignore_ascii_case(target) {
+                return None;
+            }
+            match v {
+                Value::String(s) => Some(s.trim().to_string()).filter(|t| !t.is_empty()),
+                Value::Number(n) => Some(n.to_string()),
+                Value::Bool(b) => Some(b.to_string()),
+                _ => None,
+            }
+        })
+    };
+    let name = field("name");
+    let url = field("url");
+    let author = field("author");
+    format_source_fields(
+        name.as_deref(),
+        url.as_deref(),
+        author.as_deref(),
+        wrap_bare_url,
+    )
 }
 
 fn value_to_f64(v: &Value) -> f64 {
@@ -274,11 +383,12 @@ fn get_source_fn(args: &[Value]) -> Result<Value, FuncError> {
     if args.is_empty() {
         return Ok(Value::String(String::new()));
     }
-    let source = match &args[0] {
-        Value::String(s) => s.as_str(),
-        _ => "",
+    let out = match &args[0] {
+        Value::String(s) => get_source(s),
+        Value::Map(m) | Value::Object(m) => format_source_map(m, true).unwrap_or_default(),
+        _ => String::new(),
     };
-    Ok(Value::String(get_source(source)))
+    Ok(Value::String(out))
 }
 
 fn sum_timers(args: &[Value]) -> Result<Value, FuncError> {
@@ -538,7 +648,8 @@ fn wrap(args: &[Value]) -> Result<Value, FuncError> {
     };
 
     let mut result = String::new();
-    for paragraph in text.split('\n') {
+    let paragraphs: Vec<&str> = text.split('\n').collect();
+    for (idx, paragraph) in paragraphs.iter().enumerate() {
         let mut current_line = String::new();
         for word in split_wrap_tokens(paragraph) {
             if current_line.is_empty() {
@@ -553,10 +664,19 @@ fn wrap(args: &[Value]) -> Result<Value, FuncError> {
             }
         }
         result.push_str(&current_line);
-        result.push('\n');
+        if idx + 1 < paragraphs.len() {
+            if !current_line.is_empty()
+                && !paragraphs[idx + 1].trim().is_empty()
+                && !current_line.ends_with('\\')
+            {
+                result.push_str("\\\n");
+            } else {
+                result.push('\n');
+            }
+        }
     }
-    if !text.ends_with('\n') && result.ends_with('\n') {
-        result.pop();
+    if text.ends_with('\n') {
+        result.push('\n');
     }
     Ok(Value::String(result))
 }
@@ -592,16 +712,65 @@ fn lookup_meta_value(target: &Value, requested: &str) -> Option<String> {
         let (Value::Map(map) | Value::Object(map)) = target else {
             return None;
         };
-        if let Some(Value::Map(meta) | Value::Object(meta)) = map.get("Metadata") {
-            if let Some(found) = aliases.lookup_in_gtmpl(meta, requested) {
+        let (meta_map, fm_map) = match (map.get("Metadata"), map.get("Frontmatter")) {
+            (Some(Value::Map(m) | Value::Object(m)), Some(Value::Map(f) | Value::Object(f))) => {
+                (Some(m), Some(f))
+            }
+            (Some(Value::Map(m) | Value::Object(m)), _) => (Some(m), None),
+            _ => (None, None),
+        };
+        if meta_map.is_some() {
+            if let Some(m) = meta_map
+                && let Some(found) = aliases.lookup_in_gtmpl(m, requested)
+            {
                 return Some(found);
             }
-            if let Some(Value::Map(fm) | Value::Object(fm)) = map.get("Frontmatter") {
-                return aliases.lookup_in_gtmpl(fm, requested);
+            if let Some(f) = fm_map
+                && let Some(found) = aliases.lookup_in_gtmpl(f, requested)
+            {
+                return Some(found);
             }
-            return None;
+        } else if let Some(found) = aliases.lookup_in_gtmpl(map, requested) {
+            return Some(found);
         }
-        aliases.lookup_in_gtmpl(map, requested)
+
+        if aliases.canonical_key(requested) == "source" {
+            let map_lookup = |m: &std::collections::HashMap<String, Value>| {
+                m.iter().find_map(|(k, v)| {
+                    if k.trim().eq_ignore_ascii_case("source")
+                        && let Value::Map(src) | Value::Object(src) = v
+                    {
+                        format_source_map(src, false)
+                    } else {
+                        None
+                    }
+                })
+            };
+            if let Some(f) = fm_map
+                && let Some(formatted) = map_lookup(f)
+            {
+                return Some(formatted);
+            }
+            if meta_map.is_none()
+                && let Some(formatted) = map_lookup(map)
+            {
+                return Some(formatted);
+            }
+            let lookup_key = |key: &str| {
+                if meta_map.is_some() {
+                    meta_map
+                        .and_then(|m| aliases.lookup_in_gtmpl(m, key))
+                        .or_else(|| fm_map.and_then(|f| aliases.lookup_in_gtmpl(f, key)))
+                } else {
+                    aliases.lookup_in_gtmpl(map, key)
+                }
+            };
+            let name = lookup_key("source.name");
+            let url = lookup_key("source.url");
+            let author = lookup_key("source.author");
+            return format_source_fields(name.as_deref(), url.as_deref(), author.as_deref(), false);
+        }
+        None
     })
 }
 
@@ -633,18 +802,8 @@ fn total_time(args: &[Value]) -> Result<Value, FuncError> {
         return Ok(Value::String(String::new()));
     }
     if let Value::Map(map) | Value::Object(map) = &args[0]
-        && let Some(found) = with_metadata_aliases(|aliases| {
-            map.iter().find_map(|(k, v)| {
-                if aliases.is_total_time_key(k)
-                    && let Value::String(s) = v
-                    && !s.trim().is_empty()
-                {
-                    Some(s.trim().to_string())
-                } else {
-                    None
-                }
-            })
-        })
+        && let Some(found) =
+            with_metadata_aliases(|aliases| aliases.lookup_in_gtmpl(map, "total_time"))
     {
         return Ok(Value::String(found));
     }
@@ -1133,6 +1292,61 @@ fn scale_amount_map(
     out
 }
 
+fn scale_servings_string(raw: &str, factor: f64) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some((start, end)) = parse_range_bounds(trimmed) {
+        let prefer_frac = trimmed.contains('/');
+        return Some(format!(
+            "{}-{}",
+            format_scaled_number(start * factor, prefer_frac),
+            format_scaled_number(end * factor, prefer_frac)
+        ));
+    }
+    if let Some(n) = parse_fraction_or_float(trimmed) {
+        return Some(format_scaled_number(n * factor, false));
+    }
+
+    let mut ws_positions = Vec::new();
+    let mut prev_ws = false;
+    for (idx, ch) in trimmed.char_indices() {
+        if ch.is_ascii_whitespace() {
+            if !prev_ws {
+                ws_positions.push(idx);
+                if ws_positions.len() >= 4 {
+                    break;
+                }
+            }
+            prev_ws = true;
+        } else {
+            prev_ws = false;
+        }
+    }
+    for split_idx in ws_positions.into_iter().rev() {
+        let prefix = trimmed[..split_idx].trim_end();
+        let suffix = &trimmed[split_idx..];
+        if let Some((start, end)) = parse_range_bounds(prefix) {
+            let prefer_frac = prefix.contains('/');
+            return Some(format!(
+                "{}-{}{}",
+                format_scaled_number(start * factor, prefer_frac),
+                format_scaled_number(end * factor, prefer_frac),
+                suffix
+            ));
+        }
+        if let Some(n) = parse_fraction_or_float(prefix) {
+            return Some(format!(
+                "{}{}",
+                format_scaled_number(n * factor, false),
+                suffix
+            ));
+        }
+    }
+    None
+}
+
 fn scale_gtmpl_value(val: &Value, factor: f64) -> Value {
     match val {
         Value::Number(_) => Value::Number(round_clean_f64(value_to_f64(val) * factor).into()),
@@ -1238,14 +1452,8 @@ fn scale_gtmpl_value(val: &Value, factor: f64) -> Value {
                             if with_metadata_aliases(|aliases| aliases.is_servings_key(k)) {
                                 match v {
                                     Value::String(s) => {
-                                        if let Some(n) = parse_fraction_or_float(s) {
-                                            meta_out.insert(
-                                                k.clone(),
-                                                Value::String(format_scaled_number(
-                                                    n * factor,
-                                                    false,
-                                                )),
-                                            );
+                                        if let Some(scaled) = scale_servings_string(s, factor) {
+                                            meta_out.insert(k.clone(), Value::String(scaled));
                                         }
                                     }
                                     Value::Number(_) => {
@@ -1289,16 +1497,140 @@ fn scale_fn(args: &[Value]) -> Result<Value, FuncError> {
     Ok(scale_gtmpl_value(&args[1], factor))
 }
 
-fn link_recipe_fn(args: &[Value]) -> Result<Value, FuncError> {
-    let Some(Value::String(name)) = args.first() else {
+fn is_known_admonition_type(kind: &str) -> bool {
+    matches!(
+        kind,
+        "note"
+            | "tip"
+            | "warning"
+            | "info"
+            | "caution"
+            | "important"
+            | "abstract"
+            | "summary"
+            | "tldr"
+            | "todo"
+            | "hint"
+            | "success"
+            | "check"
+            | "done"
+            | "question"
+            | "help"
+            | "faq"
+            | "failure"
+            | "fail"
+            | "missing"
+            | "danger"
+            | "error"
+            | "bug"
+            | "example"
+            | "quote"
+            | "cite"
+    )
+}
+
+pub(crate) fn has_callout_prefix(line: &str) -> bool {
+    let trimmed = line.trim();
+    if let Some(rest) = trimmed.strip_prefix("[!")
+        && let Some(close) = rest.find(']')
+    {
+        let raw_kind = rest[..close].trim().to_ascii_lowercase();
+        return is_known_admonition_type(&raw_kind);
+    }
+    false
+}
+
+fn format_admonition(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let (kind, title, body) = if let Some(rest) = trimmed.strip_prefix("[!")
+        && let Some(close) = rest.find(']')
+    {
+        let raw_kind = rest[..close].trim().to_ascii_lowercase();
+        if is_known_admonition_type(&raw_kind) {
+            let after = &rest[close + 1..];
+            if let Some((first_line, rest_lines)) = after.split_once('\n') {
+                let t = first_line.trim();
+                (raw_kind, (!t.is_empty()).then_some(t), rest_lines.trim())
+            } else {
+                let after_trim = after.trim_start();
+                if let Some(quoted_rest) = after_trim.strip_prefix('"')
+                    && let Some(end_q) = quoted_rest.find('"')
+                    && !quoted_rest[..end_q].trim().is_empty()
+                {
+                    (
+                        raw_kind,
+                        Some(quoted_rest[..end_q].trim()),
+                        quoted_rest[end_q + 1..].trim(),
+                    )
+                } else {
+                    (raw_kind, None, after_trim.trim())
+                }
+            }
+        } else {
+            ("note".to_string(), None, trimmed)
+        }
+    } else {
+        ("note".to_string(), None, trimmed)
+    };
+
+    let mut out = match title {
+        Some(t) => format!("!!! {kind} \"{}\"", t.replace('"', "\\\"")),
+        None => format!("!!! {kind}"),
+    };
+    if !body.is_empty() {
+        out.push_str("\n\n");
+        for (i, line) in body.split('\n').enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            if !line.is_empty() {
+                out.push_str("    ");
+                out.push_str(line);
+            }
+        }
+    }
+    out
+}
+
+fn admonition_fn(args: &[Value]) -> Result<Value, FuncError> {
+    let Some(Value::String(text)) = args.first() else {
         return Ok(Value::String(String::new()));
     };
+    Ok(Value::String(format_admonition(text)))
+}
+
+fn link_recipe_fn(args: &[Value]) -> Result<Value, FuncError> {
+    let (name, reference) = match args {
+        [Value::String(n), Value::String(r), ..] => (n.as_str(), r.as_str()),
+        [Value::String(n), ..] => (n.as_str(), ""),
+        [Value::Map(m) | Value::Object(m)] => {
+            let n = match m.get("Name") {
+                Some(Value::String(s)) => s.as_str(),
+                _ => return Ok(Value::String(String::new())),
+            };
+            let r = match m.get("Reference") {
+                Some(Value::String(s)) => s.as_str(),
+                _ => "",
+            };
+            (n, r)
+        }
+        _ => return Ok(Value::String(String::new())),
+    };
     let linked = RENDER_CTX.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .map(|ctx| ctx.resources.links.link(name, &ctx.current_output_path))
+        let borrow = cell.borrow();
+        let ctx = borrow.as_ref()?;
+        if !reference.trim().is_empty() {
+            return crate::enrichment::resolve_recipe_reference_markdown_link(
+                reference,
+                &ctx.current_recipe_path,
+                &ctx.current_output_path,
+                &ctx.config,
+            )
+            .map(|rel| crate::enrichment::format_markdown_link(name, &rel));
+        }
+        Some(ctx.resources.links.link(name, &ctx.current_output_path))
     });
-    Ok(Value::String(linked.unwrap_or_else(|| name.clone())))
+    Ok(Value::String(linked.unwrap_or_else(|| name.to_string())))
 }
 
 fn json_to_gtmpl(val: serde_json::Value) -> Value {
@@ -1547,6 +1879,7 @@ fn get_documentation_templates(
         get_steps_with_quoted_comments_template(),
         get_steps_with_admonished_comments_template(),
         get_source_template(),
+        get_description_template(),
         get_metadata_template(),
         get_comments_template(),
         doc_template,
@@ -1600,6 +1933,10 @@ pub(crate) fn build_documentation_template(
         (
             "linkRecipe",
             link_recipe_fn as fn(&[Value]) -> Result<Value, FuncError>,
+        ),
+        (
+            "admonition",
+            admonition_fn as fn(&[Value]) -> Result<Value, FuncError>,
         ),
         (
             "scale",
@@ -2041,10 +2378,7 @@ pub(crate) fn try_print_documentation_with_resources(
     let gtmpl_context = gtmpl_ng::Context::from(gtmpl_context_value);
 
     // 5. Render template with scoped thread-local resources
-    let _guard = RenderContextGuard::enter(
-        Arc::clone(resources),
-        PathBuf::from(&recipe.info.new_recipe_file_path),
-    );
+    let _guard = RenderContextGuard::enter_for_recipe(Arc::clone(resources), recipe);
     let rendered = match doc_template.render(&gtmpl_context) {
         Ok(out) => out,
         Err(e) => {
@@ -2167,6 +2501,7 @@ mod tests {
                         },
                         note: String::new(),
                         optional: false,
+                        reference: String::new(),
                     },
                     Ingredient {
                         name: "salt".to_string(),
@@ -2179,6 +2514,7 @@ mod tests {
                         },
                         note: String::new(),
                         optional: false,
+                        reference: String::new(),
                     },
                 ],
                 cookware: vec![Cookware {
@@ -2384,7 +2720,7 @@ mod tests {
                 Value::String("one two\nthree".to_string()),
             ])
             .unwrap(),
-            Value::String("one two\nthree".to_string())
+            Value::String("one two\\\nthree".to_string())
         );
 
         assert_eq!(indent(&[]).unwrap(), Value::String(String::new()));
@@ -3708,6 +4044,7 @@ Simmer @apples{4}(peeled) [- or pears -] for ~{15%minutes}.
             crate::types::Section {
                 name: String::new(),
                 notes: vec![],
+                items: vec![],
                 steps: vec![Step {
                     directions: "Preheat oven.".to_string(),
                     timers: vec![],
@@ -3719,6 +4056,7 @@ Simmer @apples{4}(peeled) [- or pears -] for ~{15%minutes}.
             crate::types::Section {
                 name: "Sauce".to_string(),
                 notes: vec![],
+                items: vec![],
                 steps: vec![Step {
                     directions: "Simmer gently.".to_string(),
                     timers: vec![],
@@ -4316,5 +4654,388 @@ HALF_SERVES={{ (scale 0.5 .).Metadata.serves }}\n\
         ));
         let md = fs::read_to_string(&parsed.info.new_recipe_file_path).unwrap();
         assert_eq!(md.trim(), "25-30 minutes");
+    }
+
+    #[test]
+    fn test_nested_source_dotted_meta_and_description_section() {
+        let dir = TempDir::new("nested_source_desc");
+        let recipe_path = dir.0.join("Nested.cook");
+        fs::write(
+            &recipe_path,
+            concat!(
+                "---\n",
+                "introduction: Crispy golden pancakes.\n",
+                "category: Breakfast\n",
+                "picture: pancakes.jpg\n",
+                "source:\n",
+                "  name: Serious Eats\n",
+                "  url: https://example.com/pancakes\n",
+                "  author: Kenji\n",
+                "time:\n",
+                "  prep: 10 minutes\n",
+                "  cook: 15 minutes\n",
+                "---\n",
+                "Cook for ~{15%minutes}.\n",
+            ),
+        )
+        .unwrap();
+
+        let tpl_path = dir.0.join("recipe.md.gotmpl");
+        fs::write(
+            &tpl_path,
+            "\
+DESC={{ template \"cook.descriptionSection\" . }}\n\
+SRC={{ meta . \"source\" }}\n\
+GETSRC={{ getSource .Frontmatter.source }}\n\
+URL={{ meta . \"source.url\" }}\n\
+NAME={{ meta . \"source.name\" }}\n\
+AUTHOR={{ meta . \"author\" }}\n\
+SAUTHOR={{ meta . \"source.author\" }}\n\
+PREP={{ meta . \"prep_time\" }}\n\
+TPREP={{ meta . \"time.prep\" }}\n\
+COOK={{ meta . \"cook_time\" }}\n\
+TCOOK={{ meta . \"time.cook\" }}\n\
+COURSE={{ meta . \"course\" }}\n\
+IMG={{ meta . \"image\" }}\n\
+TOTAL={{ totalTime .Metadata .Steps }}\n",
+        )
+        .unwrap();
+
+        let cfg = Config {
+            recipe_search_root: dir.0.to_string_lossy().to_string(),
+            template_files: vec!["recipe.md.gotmpl".to_string()],
+            ..Config::default()
+        };
+        let resources = Arc::new(RenderResources::from_config(&cfg));
+        let parsed = crate::cook::parse_file(&recipe_path.to_string_lossy(), &cfg).unwrap();
+        assert!(try_print_documentation_with_resources(&parsed, &resources));
+        let md = fs::read_to_string(&parsed.info.new_recipe_file_path).unwrap();
+
+        assert!(md.contains("DESC=Crispy golden pancakes.\n"), "md:\n{md}");
+        assert!(
+            md.contains("SRC=[Serious Eats](https://example.com/pancakes)\n"),
+            "md:\n{md}"
+        );
+        assert!(
+            md.contains("GETSRC=[Serious Eats](https://example.com/pancakes)\n"),
+            "md:\n{md}"
+        );
+        assert!(
+            md.contains("URL=https://example.com/pancakes\n"),
+            "md:\n{md}"
+        );
+        assert!(md.contains("NAME=Serious Eats\n"), "md:\n{md}");
+        assert!(md.contains("AUTHOR=Kenji\n"), "md:\n{md}");
+        assert!(md.contains("SAUTHOR=Kenji\n"), "md:\n{md}");
+        assert!(md.contains("PREP=10 minutes\n"), "md:\n{md}");
+        assert!(md.contains("TPREP=10 minutes\n"), "md:\n{md}");
+        assert!(md.contains("COOK=15 minutes\n"), "md:\n{md}");
+        assert!(md.contains("TCOOK=15 minutes\n"), "md:\n{md}");
+        assert!(md.contains("COURSE=Breakfast\n"), "md:\n{md}");
+        assert!(md.contains("IMG=pancakes.jpg\n"), "md:\n{md}");
+        assert!(md.contains("TOTAL=15 minutes"), "md:\n{md}");
+
+        // totalTime resolves new canonical total_time aliases: time required, duration
+        let mut meta_tr = HashMap::new();
+        meta_tr.insert(
+            "time required".to_string(),
+            Value::String("45 min".to_string()),
+        );
+        assert_eq!(
+            total_time(&[Value::Map(meta_tr), Value::Array(vec![])]).unwrap(),
+            Value::String("45 min".to_string())
+        );
+        let mut meta_dur = HashMap::new();
+        meta_dur.insert("duration".to_string(), Value::String("1 hour".to_string()));
+        assert_eq!(
+            total_time(&[Value::Map(meta_dur), Value::Array(vec![])]).unwrap(),
+            Value::String("1 hour".to_string())
+        );
+
+        // Structured source variants: url-only and name+author-only
+        let mut url_only = HashMap::new();
+        url_only.insert(
+            "url".to_string(),
+            Value::String("https://example.com/only".to_string()),
+        );
+        assert_eq!(
+            get_source_fn(&[Value::Map(url_only)]).unwrap(),
+            Value::String("<https://example.com/only>".to_string())
+        );
+        let mut name_author = HashMap::new();
+        name_author.insert(
+            "name".to_string(),
+            Value::String("The Food Lab".to_string()),
+        );
+        name_author.insert("author".to_string(), Value::String("Kenji".to_string()));
+        assert_eq!(
+            get_source_fn(&[Value::Map(name_author)]).unwrap(),
+            Value::String("The Food Lab (Kenji)".to_string())
+        );
+    }
+
+    #[test]
+    fn test_scale_servings_preserves_unit_suffix() {
+        let dir = TempDir::new("scale_servings_units");
+        let recipe_path = dir.0.join("Units.cook");
+        fs::write(
+            &recipe_path,
+            "---\n\
+servings: 6 portions\n\
+yield: 1 1/2 dozen\n\
+serves: 4-6 servings\n\
+---\n\
+Mix @flour{1%cup}.\n",
+        )
+        .unwrap();
+
+        let tpl_path = dir.0.join("recipe.md.gotmpl");
+        fs::write(
+            &tpl_path,
+            "\
+2X_SERVINGS={{ (scale 2 .).Metadata.servings }}\n\
+HALF_SERVINGS={{ (scale 0.5 .).Metadata.servings }}\n\
+2X_YIELD={{ (scale 2 .).Metadata.yield }}\n\
+2X_SERVES={{ (scale 2 .).Metadata.serves }}\n\
+2X_FM_SERVINGS={{ (scale 2 .).Frontmatter.servings }}\n",
+        )
+        .unwrap();
+
+        let cfg = Config {
+            recipe_search_root: dir.0.to_string_lossy().to_string(),
+            template_files: vec!["recipe.md.gotmpl".to_string()],
+            ..Config::default()
+        };
+        let resources = Arc::new(RenderResources::from_config(&cfg));
+        let parsed = crate::cook::parse_file(&recipe_path.to_string_lossy(), &cfg).unwrap();
+        assert!(try_print_documentation_with_resources(&parsed, &resources));
+        let md = fs::read_to_string(&parsed.info.new_recipe_file_path).unwrap();
+
+        assert!(md.contains("2X_SERVINGS=12 portions\n"), "md:\n{md}");
+        assert!(md.contains("HALF_SERVINGS=3 portions\n"), "md:\n{md}");
+        assert!(md.contains("2X_YIELD=3 dozen\n"), "md:\n{md}");
+        assert!(md.contains("2X_SERVES=8-12 servings\n"), "md:\n{md}");
+        assert!(md.contains("2X_FM_SERVINGS=12 portions"), "md:\n{md}");
+
+        // Direct checks for em-dash range and non-numeric leading text
+        let make_recipe = |val: &str| {
+            let mut m = HashMap::new();
+            m.insert("servings".to_string(), Value::String(val.to_string()));
+            let mut r = HashMap::new();
+            r.insert("Metadata".to_string(), Value::Map(m));
+            r.insert("Steps".to_string(), Value::Array(vec![]));
+            Value::Map(r)
+        };
+        let em = scale_gtmpl_value(&make_recipe("4—6 servings"), 2.0);
+        let Value::Map(em_r) = em else { panic!() };
+        let Value::Map(em_m) = &em_r["Metadata"] else {
+            panic!()
+        };
+        assert_eq!(em_m["servings"], Value::String("8-12 servings".to_string()));
+
+        let non = scale_gtmpl_value(&make_recipe("about 4 servings"), 2.0);
+        let Value::Map(non_r) = non else { panic!() };
+        let Value::Map(non_m) = &non_r["Metadata"] else {
+            panic!()
+        };
+        assert_eq!(
+            non_m["servings"],
+            Value::String("about 4 servings".to_string())
+        );
+    }
+
+    #[test]
+    fn test_wrap_preserves_cooklang_hard_line_breaks() {
+        assert_eq!(
+            wrap(&[
+                Value::Number(40i64.into()),
+                Value::String("Line 1\nLine 2".to_string()),
+            ])
+            .unwrap(),
+            Value::String("Line 1\\\nLine 2".to_string())
+        );
+        assert_eq!(
+            wrap(&[
+                Value::Number(20i64.into()),
+                Value::String("Very long first line that wraps here\nSecond line".to_string()),
+            ])
+            .unwrap(),
+            Value::String("Very long first line\nthat wraps here\\\nSecond line".to_string())
+        );
+        assert_eq!(
+            wrap(&[
+                Value::Number(40i64.into()),
+                Value::String("Para 1\n\nPara 2".to_string()),
+            ])
+            .unwrap(),
+            Value::String("Para 1\n\nPara 2".to_string())
+        );
+
+        let dir = TempDir::new("hard_break_md");
+        let recipe_path = dir.0.join("Breaks.cook");
+        fs::write(&recipe_path, "Line 1\\\nLine 2\n").unwrap();
+        let cfg = Config {
+            recipe_search_root: dir.0.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+        let resources = Arc::new(RenderResources::from_config(&cfg));
+        let parsed = crate::cook::parse_file(&recipe_path.to_string_lossy(), &cfg).unwrap();
+        assert!(try_print_documentation_with_resources(&parsed, &resources));
+        let md = fs::read_to_string(&parsed.info.new_recipe_file_path).unwrap();
+        assert!(md.contains("Line 1\\\nLine 2"), "md:\n{md}");
+    }
+
+    #[test]
+    fn test_admonition_helper_and_note_style_modes() {
+        assert_eq!(
+            format_admonition("Plain note."),
+            "!!! note\n\n    Plain note."
+        );
+        assert_eq!(
+            format_admonition("[!tip] Keep chilled."),
+            "!!! tip\n\n    Keep chilled."
+        );
+        assert_eq!(
+            format_admonition("[!WARNING] Do not boil."),
+            "!!! warning\n\n    Do not boil."
+        );
+        assert_eq!(
+            format_admonition("[!caution] Hot oil."),
+            "!!! caution\n\n    Hot oil."
+        );
+        assert_eq!(
+            format_admonition("[!important] Rest first."),
+            "!!! important\n\n    Rest first."
+        );
+        assert_eq!(
+            format_admonition("[!info] Prep ahead."),
+            "!!! info\n\n    Prep ahead."
+        );
+        assert_eq!(
+            format_admonition("[!tip] \"Make ahead\" Keep chilled."),
+            "!!! tip \"Make ahead\"\n\n    Keep chilled."
+        );
+        assert_eq!(
+            format_admonition("[!tip] Make ahead\nKeep chilled."),
+            "!!! tip \"Make ahead\"\n\n    Keep chilled."
+        );
+
+        let dir = TempDir::new("wave5_note_styles");
+        let cook = dir.0.join("cook");
+        let sauces = cook.join("sauces");
+        let mains = cook.join("mains");
+        fs::create_dir_all(&sauces).unwrap();
+        fs::create_dir_all(&mains).unwrap();
+        fs::write(sauces.join("Hollandaise.cook"), "Whisk @egg yolk{2}.\n").unwrap();
+        let recipe_path = mains.join("Benedict.cook");
+        fs::write(
+            &recipe_path,
+            concat!(
+                "== Assembly ==\n",
+                "> [!tip] Make ahead\n",
+                "> Warm plates first.\n",
+                "\n",
+                "Poach @egg{2}.\n",
+                "\n",
+                "> [!warning] Do not boil @./sauces/Hollandaise{100%g}.\n",
+                "\n",
+                "Spoon @./sauces/Hollandaise{100%g} over eggs.\n",
+            ),
+        )
+        .unwrap();
+
+        // 1. Default section mode
+        let cfg_sec = Config {
+            recipe_search_root: cook.to_string_lossy().to_string(),
+            ignore_file: String::new(),
+            note_style: "section".to_string(),
+            ..Config::default()
+        };
+        let res_sec = Arc::new(RenderResources::from_config(&cfg_sec));
+        let parsed_sec = crate::cook::parse_file(&recipe_path.to_string_lossy(), &cfg_sec).unwrap();
+        assert!(try_print_documentation_with_resources(
+            &parsed_sec,
+            &res_sec
+        ));
+        let md_sec = fs::read_to_string(&parsed_sec.info.new_recipe_file_path).unwrap();
+        assert!(md_sec.contains("## :memo: Notes"), "sec:\n{md_sec}");
+        assert!(
+            md_sec.contains("[!tip] Make ahead\nWarm plates first."),
+            "sec:\n{md_sec}"
+        );
+        assert!(!md_sec.contains("!!! tip"), "sec:\n{md_sec}");
+        assert!(
+            md_sec.contains("- 100 g [Hollandaise](../sauces/hollandaise.md)"),
+            "sec:\n{md_sec}"
+        );
+
+        // 2. Bottom admonition mode
+        let cfg_adm = Config {
+            note_style: "admonition".to_string(),
+            ..cfg_sec.clone()
+        };
+        let res_adm = Arc::new(RenderResources::from_config(&cfg_adm));
+        let parsed_adm = crate::cook::parse_file(&recipe_path.to_string_lossy(), &cfg_adm).unwrap();
+        assert!(try_print_documentation_with_resources(
+            &parsed_adm,
+            &res_adm
+        ));
+        let md_adm = fs::read_to_string(&parsed_adm.info.new_recipe_file_path).unwrap();
+        assert!(md_adm.contains("## :memo: Notes"), "adm:\n{md_adm}");
+        assert!(
+            md_adm.contains("!!! tip \"Make ahead\"\n\n    Warm plates first."),
+            "adm:\n{md_adm}"
+        );
+        assert!(md_adm.contains("!!! warning\n\n"), "adm:\n{md_adm}");
+
+        // 3. Inline admonition mode preserves exact source order and omits bottom Notes
+        let cfg_inline = Config {
+            note_style: "inline-admonition".to_string(),
+            ..cfg_sec
+        };
+        let res_inline = Arc::new(RenderResources::from_config(&cfg_inline));
+        let parsed_inline =
+            crate::cook::parse_file(&recipe_path.to_string_lossy(), &cfg_inline).unwrap();
+        assert!(try_print_documentation_with_resources(
+            &parsed_inline,
+            &res_inline
+        ));
+        let md_inline = fs::read_to_string(&parsed_inline.info.new_recipe_file_path).unwrap();
+        assert!(
+            !md_inline.contains("## :memo: Notes"),
+            "inline:\n{md_inline}"
+        );
+        assert!(
+            md_inline.contains("!!! tip \"Make ahead\"\n\n    Warm plates first."),
+            "inline:\n{md_inline}"
+        );
+        let p_tip = md_inline.find("!!! tip").expect("inline tip");
+        let p_s1 = md_inline.find("#### Step 1").expect("step 1");
+        let p_warn = md_inline.find("!!! warning").expect("inline warning");
+        let p_s2 = md_inline.find("#### Step 2").expect("step 2");
+        assert!(
+            p_tip < p_s1 && p_s1 < p_warn && p_warn < p_s2,
+            "order:\n{md_inline}"
+        );
+
+        // 4. cook.sectionNotes partial renders Section.Notes
+        let tpl = cook.join("sec_notes.gotmpl");
+        fs::write(
+            &tpl,
+            "{{ range .Sections }}{{ template \"cook.sectionNotes\" . }}{{ end }}",
+        )
+        .unwrap();
+        let cfg_sn = Config {
+            template_files: vec!["sec_notes.gotmpl".to_string()],
+            ..cfg_inline
+        };
+        let res_sn = Arc::new(RenderResources::from_config(&cfg_sn));
+        let parsed_sn = crate::cook::parse_file(&recipe_path.to_string_lossy(), &cfg_sn).unwrap();
+        assert!(try_print_documentation_with_resources(&parsed_sn, &res_sn));
+        let md_sn = fs::read_to_string(&parsed_sn.info.new_recipe_file_path).unwrap();
+        assert!(
+            md_sn.contains("[!tip] Make ahead\nWarm plates first."),
+            "sn:\n{md_sn}"
+        );
     }
 }

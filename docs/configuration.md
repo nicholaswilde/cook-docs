@@ -32,6 +32,7 @@ Here is a list of the supported parameters:
 | --weights-file path             | COOK_DOCS_WEIGHTS_FILE       | weights_file     | ""                 | optional YAML/TOML/JSON ingredient density table for `toGrams` volume-to-weight conversion       |
 | --link-dirs strings             | COOK_DOCS_LINK_DIRS          | link_dirs        | `[]`               | comma-separated recipe subdirectories eligible for `linkRecipe` cross-linking                    |
 | --link-in-steps / --no-link-in-steps | COOK_DOCS_LINK_IN_STEPS | link_in_steps    | false              | cross-link matching `@ingredient` AST spans (`--no-link-in-steps` overrides config/env)          |
+| --note-style STYLE              | COOK_DOCS_NOTE_STYLE         | note_style       | `"section"`        | how Cooklang `>` notes render: `section`, `admonition`, or `inline-admonition`                   |
 | N/A                             | N/A                          | ingredient_aliases | `{}`             | canonical recipe name/slug -> alias lists used by `linkRecipe` and `link_in_steps`               |
 | N/A                             | COOK_DOCS_CANONICAL_ALIAS_TEXT | canonical_alias_text | false          | render canonical recipe title as link text for aliased ingredients                               |
 | N/A                             | N/A                          | category_tags    | `{}`               | mapping of relative category directory paths to default tag lists (`Info.DefaultTags`/`Info.Tags`) |
@@ -86,6 +87,7 @@ log_level = "info"
 merge = false
 nav_file = ""
 nav_ignore = []
+note_style = "section"
 optimize_png = false
 output_dir = ""
 recipe_search_root = "."
@@ -112,6 +114,7 @@ linkInSteps: false
 logLevel: info
 merge: false
 navFile: ""
+noteStyle: section
 optimizePng: false
 outputDir: ""
 recipeSearchRoot: .
@@ -139,6 +142,7 @@ wordWrap: 120
   "log_level": "info",
   "merge": false,
   "nav_file": "",
+  "note_style": "section",
   "optimize_png": false,
   "output_dir": "",
   "recipe_search_root": ".",

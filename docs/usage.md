@@ -44,6 +44,8 @@ cook-docs -c ./cook -o ./docs --assets-dir ./docs/assets/images --convert-images
 cook-docs -c ./cook -o ./docs --assets-dir ./docs/assets/images --optimize-png --optimize-png-level 4 ./cook/breads/Bagels.cook
 # Enrich output with emojis, gram weights, and internal recipe cross-links (ingredients + step directions):
 cook-docs -c ./cook -o ./docs --emoji-file ./includes/emoji.yaml --weights-file ./includes/weights.yaml --link-dirs sauces-and-dressings,ingredients --link-in-steps ./cook/mains/Tacos.cook
+# Render Cooklang '>' block notes as admonitions (in bottom Notes or inline between steps):
+cook-docs -c ./cook -o ./docs --note-style inline-admonition ./cook/mains/Tacos.cook
 ```
 
 Inspect parsed recipe data as JSON on stdout (single object for one recipe by default; pass `--json-array` to always emit an array):
@@ -148,7 +150,7 @@ cook-docs doc
 cook-docs doctor --json
 ```
 
-Pass `--check-recipes` (with optional positional `.cook` files or directories) to run recipe-level validation checks, `--only <CATEGORIES>` to filter specific check categories (`syntax`, `images`, `metadata`, `emojis`, `ignored`, `nav`), `--strict` to exit non-zero on all warnings, `--strict-only <SELECTORS>` to fail only on warnings matching specific categories, rules, or nav sub-kinds, `--ignore-warnings` to drop warning checks, `--ignore-rule <RULES>` to suppress specific categories, rules, or nav sub-kinds, or `--include-unbacked-docs` to warn on Markdown files in `output_dir` absent from `nav_file`:
+Pass `--check-recipes` (with optional positional `.cook` files or directories) to run recipe-level validation checks, `--only <CATEGORIES>` to filter specific check categories (`syntax`, `images`, `metadata`, `emojis`, `ignored`, `references`, `nav`), `--strict` to exit non-zero on all warnings, `--strict-only <SELECTORS>` to fail only on warnings matching specific categories, rules, or nav sub-kinds, `--ignore-warnings` to drop warning checks, `--ignore-rule <RULES>` to suppress specific categories, rules, or nav sub-kinds, or `--include-unbacked-docs` to warn on Markdown files in `output_dir` absent from `nav_file`:
 
 ```bash
 # Validate Cooklang syntax, companion images, required metadata, emoji mappings, ignored ingredients, and nav:
@@ -170,6 +172,7 @@ Recipe and nav checks cover:
 - **Required metadata (`recipe_metadata`)**: errors when any key listed in `required_metadata` / `--required-metadata` is missing or empty (`details.missing_keys`)
 - **Unmapped emojis (`recipe_emojis`)**: warns about ingredients or cookware missing from `emoji_file` / inline `emoji` (`details.unmapped_ingredients`, `details.unmapped_cookware`)
 - **Ignored ingredients (`recipe_ignored`)**: warns when a `.cook` file tags an ingredient listed in `ignored_ingredients_file` or `ignored_ingredients` with `@` (`details.ignored_ingredients`)
+- **Recipe references (`recipe_references`)**: errors when a file-based recipe reference (`@./path/to/recipe`, `@../path/to/recipe`) is missing or escapes `recipe_search_root` (`details.reference`)
 - **Navigation integrity (`nav`)**: errors on broken local links and warns on duplicate, missing, or (with `--include-unbacked-docs`) unbacked Markdown files in `zensical.toml` / `mkdocs.yml` (`details.kind`, `details.rule`: `nav_broken`, `nav_duplicate`, `nav_missing`, `nav_unbacked`, `section`, `title`, `rel_path`)
 
 Passing `--only` implies `--check-recipes`. Exits non-zero when errors are detected (or on warnings with `--strict` / matching `--strict-only`).

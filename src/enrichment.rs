@@ -1172,6 +1172,193 @@ impl RecipeLinkIndex {
     }
 }
 
+/// Decode `%HH` URL percent-encoding sequences, passing malformed sequences through literally.
+pub fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn extract_uri_scheme(s: &str) -> Option<&str> {
+    let colon = s.find(':')?;
+    let scheme = &s[..colon];
+    let mut chars = scheme.chars();
+    let first = chars.next()?;
+    if !first.is_ascii_alphabetic() {
+        return None;
+    }
+    chars
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        .then_some(scheme)
+}
+
+fn has_cook_extension(s: &str) -> bool {
+    s.len() >= 5 && s[s.len() - 5..].eq_ignore_ascii_case(".cook")
+}
+
+/// Resolve a file-based Cooklang recipe reference (`./...`, `../...`, with or without `.cook`)
+/// against `current_recipe_path`'s directory (and `config.recipe_search_root` for non-`../` refs).
+/// Enforces canonical containment inside `config.recipe_search_root`.
+pub fn resolve_recipe_reference(
+    raw_ref: &str,
+    current_recipe_path: &Path,
+    config: &Config,
+) -> Option<PathBuf> {
+    let normalized = raw_ref.trim().replace('\\', "/");
+    if normalized.is_empty()
+        || normalized.contains('\0')
+        || normalized.starts_with('/')
+        || normalized.starts_with("//")
+        || extract_uri_scheme(&normalized).is_some()
+    {
+        return None;
+    }
+    let decoded = percent_decode(&normalized);
+    if decoded.is_empty()
+        || decoded.contains('\0')
+        || decoded.starts_with('/')
+        || decoded.starts_with("//")
+        || extract_uri_scheme(&decoded).is_some()
+    {
+        return None;
+    }
+    let with_ext = if has_cook_extension(&decoded) {
+        decoded.clone()
+    } else {
+        format!("{decoded}.cook")
+    };
+    let rel_path = Path::new(&with_ext);
+    if rel_path.is_absolute() {
+        return None;
+    }
+
+    let search_root = crate::resolve_search_root(&config.recipe_search_root);
+    let canon_root = search_root.canonicalize().ok()?;
+
+    let mut candidates = Vec::new();
+    let parent = current_recipe_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."));
+    candidates.push(parent.join(rel_path));
+    if !decoded.starts_with("../") {
+        candidates.push(search_root.join(rel_path));
+    }
+
+    for candidate in candidates {
+        if !candidate.is_file() {
+            continue;
+        }
+        if let Ok(canon_target) = candidate.canonicalize()
+            && canon_target.starts_with(&canon_root)
+        {
+            return Some(canon_target);
+        }
+    }
+    None
+}
+
+/// Format a Markdown inline link, wrapping destinations containing spaces in angle brackets.
+pub(crate) fn format_markdown_link(label: &str, dest: &str) -> String {
+    if dest.contains(' ') {
+        format!("[{label}](<{dest}>)")
+    } else {
+        format!("[{label}]({dest})")
+    }
+}
+
+/// Resolve a file-based recipe reference to a Markdown relative link path (excluding self-links).
+pub fn resolve_recipe_reference_markdown_link(
+    raw_ref: &str,
+    current_recipe_path: &Path,
+    current_output_path: &Path,
+    config: &Config,
+) -> Option<String> {
+    let target = resolve_recipe_reference(raw_ref, current_recipe_path, config)?;
+    let target_str = target.to_string_lossy();
+    let target_name = crate::cook::get_recipe_name(&target_str);
+    let target_out = crate::cook::get_new_recipe_path(&target_str, &target_name, config);
+    let effective_current_out = if config.output_dir.is_empty() {
+        if let Ok(canon_cur) = current_recipe_path.canonicalize() {
+            let cur_str = canon_cur.to_string_lossy();
+            let cur_name = crate::cook::get_recipe_name(&cur_str);
+            crate::cook::get_new_recipe_path(&cur_str, &cur_name, config)
+        } else if let (Some(parent), Some(file_name)) = (
+            current_output_path
+                .parent()
+                .and_then(|p| p.canonicalize().ok()),
+            current_output_path.file_name(),
+        ) {
+            parent.join(file_name)
+        } else {
+            current_output_path.to_path_buf()
+        }
+    } else {
+        current_output_path.to_path_buf()
+    };
+    relative_markdown_path(&effective_current_out, &target_out)
+}
+
+/// Sanitize and rewrite a note link destination per Cooklang Proposal 0022.
+/// Keeps `http:`, `https:`, and `mailto:` links; rewrites safe relative recipe paths inside
+/// `recipe_search_root` to `.md` links; returns `None` for unsafe or unresolvable destinations.
+pub fn sanitize_and_rewrite_note_link(
+    dest: &str,
+    current_recipe_path: &Path,
+    current_output_path: &Path,
+    config: &Config,
+) -> Option<String> {
+    let trimmed = dest.trim();
+    if trimmed.is_empty() || trimmed.starts_with("//") {
+        return None;
+    }
+    if let Some(scheme) = extract_uri_scheme(trimmed) {
+        return matches!(
+            scheme.to_ascii_lowercase().as_str(),
+            "http" | "https" | "mailto"
+        )
+        .then(|| trimmed.to_string());
+    }
+    let (path_part, fragment) = match trimmed.split_once('#') {
+        Some((p, f)) => (p, Some(f)),
+        None => (trimmed, None),
+    };
+    if path_part.is_empty() || path_part.starts_with('/') {
+        return None;
+    }
+    let rel = resolve_recipe_reference_markdown_link(
+        path_part,
+        current_recipe_path,
+        current_output_path,
+        config,
+    )?;
+    match fragment {
+        Some(frag) if !frag.is_empty() => Some(format!("{rel}#{frag}")),
+        _ => Some(rel),
+    }
+}
+
 /// Canonical metadata key alias lookup table (`#12`).
 #[derive(Debug, Clone)]
 pub struct MetadataAliases {
@@ -1188,11 +1375,40 @@ impl Default for MetadataAliases {
         for (canonical, names) in [
             (
                 "serves",
-                &["serves", "servings", "serving size", "serving_size"][..],
+                &[
+                    "serves",
+                    "servings",
+                    "serving size",
+                    "serving_size",
+                    "yield",
+                ][..],
             ),
-            ("total_time", &["total_time", "total time", "totaltime"][..]),
-            ("prep_time", &["prep_time", "prep time", "preptime"][..]),
-            ("cook_time", &["cook_time", "cook time", "cooktime"][..]),
+            (
+                "total_time",
+                &[
+                    "total_time",
+                    "total time",
+                    "totaltime",
+                    "time required",
+                    "time_required",
+                    "time",
+                    "duration",
+                ][..],
+            ),
+            (
+                "prep_time",
+                &["prep_time", "prep time", "preptime", "time.prep"][..],
+            ),
+            (
+                "cook_time",
+                &["cook_time", "cook time", "cooktime", "time.cook"][..],
+            ),
+            ("course", &["course", "category"][..]),
+            ("description", &["description", "introduction"][..]),
+            ("image", &["image", "images", "picture", "pictures"][..]),
+            ("author", &["author", "source.author"][..]),
+            ("source.name", &["source.name"][..]),
+            ("source.url", &["source.url"][..]),
         ] {
             aliases.register_group(canonical, names.iter().copied());
         }
@@ -1271,16 +1487,46 @@ impl MetadataAliases {
         requested: &str,
     ) -> Option<String> {
         for cand in self.aliases_for(requested) {
-            for (k, v) in map {
-                if k.trim().to_ascii_lowercase() == cand
-                    && let Some(formatted) = gtmpl_meta_scalar_to_string(v)
-                {
-                    return Some(formatted);
-                }
+            if let Some(val) = lookup_path_in_gtmpl(map, &cand)
+                && let Some(formatted) = gtmpl_meta_scalar_to_string(val)
+            {
+                return Some(formatted);
             }
         }
         None
     }
+}
+
+fn lookup_path_in_gtmpl<'a>(
+    map: &'a HashMap<String, gtmpl_ng::Value>,
+    path: &str,
+) -> Option<&'a gtmpl_ng::Value> {
+    if let Some((_, v)) = map
+        .iter()
+        .find(|(k, _)| k.trim().to_ascii_lowercase() == path)
+    {
+        return Some(v);
+    }
+    if !path.contains('.') {
+        return None;
+    }
+    let mut segments = path.split('.');
+    let first = segments.next()?.trim();
+    let mut current = map
+        .iter()
+        .find(|(k, _)| k.trim().to_ascii_lowercase() == first)
+        .map(|(_, v)| v)?;
+    for seg in segments {
+        let seg_norm = seg.trim();
+        let (gtmpl_ng::Value::Map(nested) | gtmpl_ng::Value::Object(nested)) = current else {
+            return None;
+        };
+        current = nested
+            .iter()
+            .find(|(k, _)| k.trim().to_ascii_lowercase() == seg_norm)
+            .map(|(_, v)| v)?;
+    }
+    Some(current)
 }
 
 fn gtmpl_meta_scalar_to_string(v: &gtmpl_ng::Value) -> Option<String> {
@@ -1990,6 +2236,246 @@ weights:
         assert_eq!(
             canon.link("shrimp paste", &sauces.join("vegetarian-terasi.md")),
             "shrimp paste"
+        );
+    }
+
+    #[test]
+    fn test_metadata_aliases_canonical_and_dotted_lookup() {
+        let aliases = MetadataAliases::default();
+
+        // Canonical alias groups
+        assert_eq!(aliases.canonical_key("time required"), "total_time");
+        assert_eq!(aliases.canonical_key("time_required"), "total_time");
+        assert_eq!(aliases.canonical_key("time"), "total_time");
+        assert_eq!(aliases.canonical_key("duration"), "total_time");
+        assert_eq!(aliases.canonical_key("time.prep"), "prep_time");
+        assert_eq!(aliases.canonical_key("time.cook"), "cook_time");
+        assert_eq!(aliases.canonical_key("yield"), "serves");
+        assert_eq!(aliases.canonical_key("category"), "course");
+        assert_eq!(aliases.canonical_key("introduction"), "description");
+        assert_eq!(aliases.canonical_key("images"), "image");
+        assert_eq!(aliases.canonical_key("picture"), "image");
+        assert_eq!(aliases.canonical_key("pictures"), "image");
+        assert_eq!(aliases.canonical_key("source.author"), "author");
+
+        // Dotted lookup traverses nested Value::Map case-insensitively
+        let mut source_map = HashMap::new();
+        source_map.insert(
+            "Name".to_string(),
+            gtmpl_ng::Value::String("Serious Eats".to_string()),
+        );
+        source_map.insert(
+            "url".to_string(),
+            gtmpl_ng::Value::String("https://example.com/r".to_string()),
+        );
+        source_map.insert(
+            "Author".to_string(),
+            gtmpl_ng::Value::String("Kenji".to_string()),
+        );
+        let mut time_map = HashMap::new();
+        time_map.insert(
+            "prep".to_string(),
+            gtmpl_ng::Value::String("15 minutes".to_string()),
+        );
+        time_map.insert(
+            "cook".to_string(),
+            gtmpl_ng::Value::String("30 minutes".to_string()),
+        );
+        let mut fm = HashMap::new();
+        fm.insert("source".to_string(), gtmpl_ng::Value::Map(source_map));
+        fm.insert("time".to_string(), gtmpl_ng::Value::Map(time_map));
+
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "source.url"),
+            Some("https://example.com/r".to_string())
+        );
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "source.name"),
+            Some("Serious Eats".to_string())
+        );
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "source.author"),
+            Some("Kenji".to_string())
+        );
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "author"),
+            Some("Kenji".to_string())
+        );
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "time.prep"),
+            Some("15 minutes".to_string())
+        );
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "prep_time"),
+            Some("15 minutes".to_string())
+        );
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "time.cook"),
+            Some("30 minutes".to_string())
+        );
+        assert_eq!(
+            aliases.lookup_in_gtmpl(&fm, "cook_time"),
+            Some("30 minutes".to_string())
+        );
+        // Nested map must NOT match scalar total_time
+        assert_eq!(aliases.lookup_in_gtmpl(&fm, "total_time"), None);
+    }
+
+    #[test]
+    fn test_recipe_reference_resolution_and_note_link_sanitization() {
+        let dir = TempDir::new("wave5_refs_notes");
+        let cook = dir.0.join("cook");
+        let sauces = cook.join("sauces");
+        let mains = cook.join("mains");
+        fs::create_dir_all(&sauces).unwrap();
+        fs::create_dir_all(&mains).unwrap();
+
+        let hollandaise = sauces.join("Hollandaise.cook");
+        let benedict = mains.join("Eggs Benedict.cook");
+        let spinach = cook.join("Spinach pie.cook");
+        let outside = dir.0.join("outside.cook");
+        fs::write(&hollandaise, "Whisk @egg yolk{2}.\n").unwrap();
+        fs::write(&benedict, "Top with @./sauces/Hollandaise{100%g}.\n").unwrap();
+        fs::write(&spinach, "Bake @spinach{200%g}.\n").unwrap();
+        fs::write(&outside, "Secret @salt.\n").unwrap();
+
+        let cfg = Config {
+            recipe_search_root: cook.to_string_lossy().to_string(),
+            ignore_file: String::new(),
+            ..Config::default()
+        };
+
+        let expect_hollandaise = hollandaise.canonicalize().unwrap();
+        let expect_spinach = spinach.canonicalize().unwrap();
+
+        // Resolves relative to search root or current recipe dir, with/without .cook, percent-decoded
+        assert_eq!(
+            resolve_recipe_reference("./sauces/Hollandaise", &benedict, &cfg),
+            Some(expect_hollandaise.clone())
+        );
+        assert_eq!(
+            resolve_recipe_reference("../sauces/Hollandaise", &benedict, &cfg),
+            Some(expect_hollandaise.clone())
+        );
+        assert_eq!(
+            resolve_recipe_reference("./Spinach%20pie.cook", &benedict, &cfg),
+            Some(expect_spinach)
+        );
+        // Rejects escapes, absolute paths, schemes, protocol-relative, missing
+        assert_eq!(
+            resolve_recipe_reference("../../outside.cook", &benedict, &cfg),
+            None
+        );
+        assert_eq!(
+            resolve_recipe_reference("/etc/passwd", &benedict, &cfg),
+            None
+        );
+        assert_eq!(
+            resolve_recipe_reference("javascript:alert(1)", &benedict, &cfg),
+            None
+        );
+        assert_eq!(
+            resolve_recipe_reference("//example.com/a.cook", &benedict, &cfg),
+            None
+        );
+        assert_eq!(
+            resolve_recipe_reference("./sauces/Missing", &benedict, &cfg),
+            None
+        );
+
+        let benedict_out = mains.join("eggs-benedict.md");
+        assert_eq!(
+            resolve_recipe_reference_markdown_link(
+                "./sauces/Hollandaise",
+                &benedict,
+                &benedict_out,
+                &cfg
+            ),
+            Some("../sauces/hollandaise.md".to_string())
+        );
+        // Self-link excluded
+        assert_eq!(
+            resolve_recipe_reference_markdown_link(
+                "./Eggs Benedict",
+                &benedict,
+                &benedict_out,
+                &cfg
+            ),
+            None
+        );
+
+        // Note link sanitization & rewriting
+        assert_eq!(
+            sanitize_and_rewrite_note_link("https://example.com", &benedict, &benedict_out, &cfg),
+            Some("https://example.com".to_string())
+        );
+        assert_eq!(
+            sanitize_and_rewrite_note_link("http://example.com", &benedict, &benedict_out, &cfg),
+            Some("http://example.com".to_string())
+        );
+        assert_eq!(
+            sanitize_and_rewrite_note_link("mailto:a@b.com", &benedict, &benedict_out, &cfg),
+            Some("mailto:a@b.com".to_string())
+        );
+        assert_eq!(
+            sanitize_and_rewrite_note_link("./Spinach pie.cook", &benedict, &benedict_out, &cfg),
+            Some("../spinach-pie.md".to_string())
+        );
+        assert_eq!(
+            sanitize_and_rewrite_note_link(
+                "./Spinach%20pie.cook#steps",
+                &benedict,
+                &benedict_out,
+                &cfg
+            ),
+            Some("../spinach-pie.md#steps".to_string())
+        );
+        assert_eq!(
+            sanitize_and_rewrite_note_link("./sauces/Hollandaise", &benedict, &benedict_out, &cfg),
+            Some("../sauces/hollandaise.md".to_string())
+        );
+        for bad in [
+            "javascript:alert(1)",
+            "data:text/html,<script>",
+            "file:///etc/passwd",
+            "//evil.example/x",
+            "../../outside.cook",
+            "/abs/path.cook",
+            "./missing.cook",
+            "",
+        ] {
+            assert_eq!(
+                sanitize_and_rewrite_note_link(bad, &benedict, &benedict_out, &cfg),
+                None,
+                "expected None for {bad:?}"
+            );
+        }
+
+        // format_markdown_link wraps destinations containing spaces
+        assert_eq!(
+            format_markdown_link("Spinach pie", "../Spinach pie.md"),
+            "[Spinach pie](<../Spinach pie.md>)"
+        );
+        assert_eq!(
+            format_markdown_link("Hollandaise", "../sauces/hollandaise.md"),
+            "[Hollandaise](../sauces/hollandaise.md)"
+        );
+
+        // Non-empty output_dir resolves relative to generated output dir
+        let out_dir = dir.0.join("docs");
+        let cfg_out = Config {
+            output_dir: out_dir.to_string_lossy().to_string(),
+            ..cfg
+        };
+        let benedict_docs_out = out_dir.join("mains").join("eggs-benedict.md");
+        assert_eq!(
+            resolve_recipe_reference_markdown_link(
+                "./sauces/Hollandaise",
+                &benedict,
+                &benedict_docs_out,
+                &cfg_out
+            ),
+            Some("../sauces/hollandaise.md".to_string())
         );
     }
 }

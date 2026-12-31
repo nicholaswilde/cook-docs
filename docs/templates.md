@@ -44,7 +44,8 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | `cook.stepsSection`                       | The steps section                                                  |
 | `cook.stepsWithQuotedCommentsSection`     | The steps section with comments in [block quotes][8]               |
 | `cook.stepsWithAdmonishedCommentsSection` | The steps section with comments in [admonitions][9]                |
-| `cook.sourceSection`                      | The source section if `source` exists in Metadata (resolved via `meta` — case-insensitive and `[metadata_aliases]`-aware) |
+| `cook.sourceSection`                      | The source section if `source` (or structured `source.*`) exists in Metadata/Frontmatter (resolved via `meta`) |
+| `cook.descriptionSection`                 | Optional partial rendering `description`/`introduction` metadata wrapped to `WordWrap` (not included in default template) |
 | `cook.commentsSection`                    | The comments section                                               |
 | `cook.metadataSection`                    | The metadata section. This prints all values in `Metadata`         |
 
@@ -62,8 +63,10 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | `cook.stepsWithQuotedComments`           | A list of steps with block quoted comments in between                        |
 | `cook.stepsWithAdmonishedCommentsHeader` | The steps with admonitions header                                            |
 | `cook.stepsWithAdmonishedComments`       | A list of steps with comments as admonitions in between                      |
+| `cook.sectionNotes`                      | Renders `Section.Notes` for a section (`{{ template "cook.sectionNotes" . }}`) |
 | `cook.sourceHeader`                      | Source header                                                                |
 | `cook.source`                            | The `source` as a single unordered list item                                 |
+| `cook.description`                       | Wrapped `description`/`introduction` metadata text                           |
 | `cook.metadataHeader`                    | The `Metadata` header                                                        |
 | `cook.metadata`                          | An unordered list of the `Metadata`.                                         |
 | `cook.commentsHeader`                    | The comments header                                                          |
@@ -80,32 +83,34 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | `.Info.DefaultTags`                      | Default tags resolved from `category_tags` for `.Info.Categories` (longest-prefix match) |
 | `.Info.Tags`                             | Deduplicated union of `.Info.DefaultTags` and `.Frontmatter.tags`            |
 | `.Frontmatter`                           | Structured YAML/Cooklang metadata preserving lists, booleans, numbers, and maps |
-| `.Ingredients`                           | Aggregated top-level recipe ingredients (deduplicated by `(name, optional)` and summed across steps, keeping fixed `=` quantities separate, with `.Note` prep notes and `.Optional`) |
+| `.Ingredients`                           | Aggregated top-level recipe ingredients (deduplicated by `(name, optional, reference)` and summed across steps, keeping fixed `=` quantities separate, with `.Note` prep notes, `.Optional`, and `.Reference` for `@./` file-based recipe references) |
 | `.Cookware`                              | Aggregated top-level recipe cookware (deduplicated by `(name, optional)` across steps, summing ranges, with `.Note` notes and `.Optional`; step directions use cookware aliases via `display_name()`) |
-| `.Sections`                              | Ordered Cooklang sections (`Name`, `Steps`, `Notes`) from `== Section ==` headers |
-| `.Notes`                                 | Standalone recipe notes (`> note`) collected across sections                 |
+| `.Sections`                              | Ordered Cooklang sections (`Name`, `Steps`, `Notes`, `Items`) from `== Section ==` headers (`Items` preserves exact interleaved `step`/`note` order with 1-based `StepNumber`) |
+| `.Notes`                                 | Standalone recipe notes (`> note`) collected across sections (safe `.cook` links rewritten to `.md`, unsafe/unresolvable links stripped to plain text per Proposal 0022) |
+| `.Config.NoteStyle`                      | Active `>` note rendering mode (`section`, `admonition`, or `inline-admonition`) |
 
 ### Helper Functions
 
 | Function    | Description                                                                   |
 |-------------|-------------------------------------------------------------------------------|
-| `getSource` | Formats a `source` metadata URL into a Markdown link                          |
+| `getSource` | Formats a `source` metadata URL string or structured `{ name, url, author }` map into a Markdown link/label |
 | `sumTimers` | Sums recipe step timers into a total duration string (uses the upper bound for timer ranges; hour totals render as `2 hours 30 minutes`, longer totals as decimal days) |
-| `totalTime` | Uses `total time` / `total_time` / `totaltime` metadata (via `metadata_aliases`) when present, otherwise falls back to `sumTimers` |
-| `meta`      | Resolves a canonical or aliased metadata key (`meta . "serves"`, `meta . "prep_time"`) using built-in + `[metadata_aliases]` groups |
+| `totalTime` | Uses `total time` / `total_time` / `totaltime` / `time required` / `time` / `duration` metadata (via `metadata_aliases`, skipping non-scalar nested `time` maps) when present, otherwise falls back to `sumTimers` |
+| `meta`      | Resolves canonical/aliased metadata keys (`serves`/`yield`, `total_time`/`time required`/`duration`, `prep_time`/`time.prep`, `cook_time`/`time.cook`, `course`/`category`, `description`/`introduction`, `image`/`images`/`picture`/`pictures`, `author`/`source.author`) and dotted nested YAML paths (`meta . "source.url"`) |
 | `toYaml`    | Formats a structured value (list, map, or scalar) as deterministic YAML       |
 | `emoji`     | Looks up an emoji (`emoji "ingredient" .Name`, `emoji "cookware" .Name`, `emoji "title" .Info.RecipeName`, `emoji "category" "breads"`, or `emoji .Name`) |
 | `ingredientEmoji` | Looks up an ingredient emoji shortcode or Unicode glyph (or `""` if unmapped) |
 | `cookwareEmoji` | Looks up a cookware emoji shortcode or Unicode glyph (or `""` if unmapped)  |
 | `titleEmoji` | Resolves a recipe header emoji from title mappings or `[emoji.categories]` fallback (`titleEmoji .`, `titleEmoji .Info.RecipeName`, or `titleEmoji .Info.RecipeName .Info.Categories`); returns `""` when title already starts with an emoji |
 | `toGrams`   | Converts volumetric measurements (using `weights_file`) and imperial mass units (`oz`, `lb`) directly to rounded grams (`toGrams .Amount .Name`), converting both bounds for numeric ranges (e.g. `1-2 cups` -> `120-240`) |
-| `linkRecipe` | Cross-links an ingredient/recipe name to `[Name](relative/path.md)` (excluding self-links) |
-| `scale`     | Scales a recipe, ingredient list, amount, number, or fraction/range string (`scale 0.5 .Ingredients`), leaving fixed (`=`) quantities unscaled and accepting `-`, `–`, or `—` ranges |
+| `linkRecipe` | Cross-links an ingredient/recipe name (or optional file-based reference: `linkRecipe .Name .Reference`) to `[Name](relative/path.md)` (excluding self-links) |
+| `admonition` | Formats a note string as a Markdown admonition (`!!! <type>`), parsing case-insensitive `[!note]`, `[!tip]`, `[!warning]`, `[!info]`, `[!caution]`, `[!important]` callout prefixes and optional custom titles (defaults to `!!! note`) |
+| `scale`     | Scales a recipe, ingredient list, amount, number, or fraction/range string (`scale 0.5 .Ingredients`), leaving fixed (`=`) quantities unscaled, accepting `-`, `–`, or `—` ranges, and preserving trailing units on `servings` (`6 portions` × 2 -> `12 portions`) |
 | `lower`     | Converts a string to lowercase                                                |
 | `replace`   | Replaces substrings (`replace old new str`)                                   |
 | `round`     | Rounds a numeric value to specified decimal places                            |
 | `add1`      | Adds `1` to an integer (useful for 1-based step numbering)                    |
-| `wrap`      | Word-wraps text to a specified line width                                     |
+| `wrap`      | Word-wraps text to a specified line width and emits Markdown hard breaks (`\`) for explicit Cooklang `\` line breaks |
 | `indent`    | Indents lines by a specified number of spaces                                 |
 
 See [`src/document.rs`][6] for how each built-in template and helper function is defined.
@@ -192,7 +197,8 @@ When configured, the built-in `cook.ingredients` and `cook.cookware` templates a
 - **`ingredientEmoji` / `cookwareEmoji` / `emoji`**: Resolves names (case-insensitively, handling prep words and singular/plural variants) against `emoji_file` and inline `emoji` mappings. Returns `""` when unmapped.
 - **`titleEmoji`**: Resolves a header emoji for `cook.headerSection` (`titleEmoji .`, `titleEmoji .Info.RecipeName`, or `titleEmoji .Info.RecipeName .Info.Categories`). Returns `""` when `.Metadata.title` (or the input title) already begins with a `:shortcode:` or Unicode emoji; otherwise matches title phrases/words against `titles` then `ingredients`, falling back to `categories` via `.Info.Categories`.
 - **`toGrams`**: Uses `cooklang::Converter` to convert volumetric units (`tsp`, `tbsp`, `cup`, `fl oz`, `pt`, `qt`, `gal`, `ml`, `l`) via `weights_file`, and converts non-metric imperial mass units (`oz`, `ounce`, `ounces`, `lb`, `lbs`, `pound`, `pounds`) directly to rounded grams without requiring a `weights_file` density entry. Supports `toGrams .Amount .Name`, `toGrams .Amount.Quantity .Amount.Unit .Name`, or `toGrams .`. Honors explicit `exclude` entries, keeps `fl oz` / `fluid oz` strictly on the volumetric density lookup path, and returns `""` for already-metric mass units (`g`, `kg`, `mg`), unknown units, excluded items, or unmapped volumetric ingredients. (The built-in `cook.ingredients` template renders imperial mass gram annotations even without `weights_file` and invokes `linkRecipe` even when `link_dirs` is empty.)
-- **`linkRecipe` & `link_in_steps`**: Looks up discovered recipes under `--recipe-search-root` (filtered by `--link-dirs` when set) and emits `[Name](relative/path.md)` using forward-slash relative paths between output Markdown files. Excludes self-links and falls back to plain `Name` when unmatched. Enable `--link-in-steps` (`link_in_steps = true`) to also cross-link AST `@ingredient` spans inside `.Steps[*].Directions` while preserving original display text/casing, skipping plain prose and already-linked spans, and keeping Markdown links unbroken during `wrap`.
+- **`linkRecipe` & `link_in_steps`**: Looks up discovered recipes under `--recipe-search-root` (filtered by `--link-dirs` when set) and emits `[Name](relative/path.md)` using forward-slash relative paths between output Markdown files (wrapping paths containing spaces in `<...>`). Excludes self-links and falls back to plain `Name` when unmatched. File-based Cooklang recipe references (Proposal 0015, e.g., `@./sauces/Hollandaise{150%g}` or `@?./sauces/Chimichurri{}`) resolve relative to the current recipe directory or `--recipe-search-root` (enforcing containment), expose `.Reference`, and link in both ingredient lists (`linkRecipe .Name .Reference`) and step directions even without `--link-in-steps`. Enable `--link-in-steps` (`link_in_steps = true`) to also cross-link AST `@ingredient` spans inside `.Steps[*].Directions` while preserving original display text/casing, skipping plain prose and already-linked spans, and keeping Markdown links unbroken during `wrap`.
+- **Notes & Admonitions (`--note-style`)**: Relative `.cook` links inside `>` notes are rewritten to `.md` paths (enforcing containment within `--recipe-search-root`), while unsafe schemes (`javascript:`, `data:`, `file:`, `//`) and unresolvable targets are stripped to plain text per Proposal 0022. Control rendering with `--note-style` / `note_style`: `section` (default plain paragraphs in bottom `## :memo: Notes`), `admonition` (`!!! <type>` blocks in bottom `## :memo: Notes`), or `inline-admonition` (inline between steps via `Section.Items` in exact source order, omitting duplicate bottom Notes). Both admonition modes parse GitHub/Obsidian callout prefixes (`[!note]`, `[!tip]`, `[!warning]`, `[!info]`, `[!caution]`, `[!important]`) and optional custom titles via the `admonition` helper.
 
 See [Configuration](./configuration.md) for the `emoji_file` and `weights_file` schemas.
 

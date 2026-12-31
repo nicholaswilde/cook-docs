@@ -1,10 +1,10 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH cook-docs 1  "cook-docs v0.10.2" 
+.TH cook-docs 1  "cook-docs v0.10.3-dirty" 
 .SH NAME
 cook\-docs \- cook\-docs automatically generates markdown documentation for cook recipes from template files
 .SH SYNOPSIS
-\fBcook\-docs\fR [\fB\-v\fR|\fB\-\-version\fR] [\fB\-C\fR|\fB\-\-config\fR] [\fB\-d\fR|\fB\-\-dry\-run\fR] [\fB\-\-no\-dry\-run\fR] [\fB\-j\fR|\fB\-\-jsonify\fR] [\fB\-\-json\-array\fR] [\fB\-\-jobs\fR] [\fB\-i\fR|\fB\-\-ignore\-file\fR] [\fB\-c\fR|\fB\-\-recipe\-search\-root\fR] [\fB\-l\fR|\fB\-\-log\-level\fR] [\fB\-t\fR|\fB\-\-template\-files\fR] [\fB\-w\fR|\fB\-\-word\-wrap\fR] [\fB\-o\fR|\fB\-\-output\-dir\fR] [\fB\-\-assets\-dir\fR] [\fB\-\-image\-ext\fR] [\fB\-\-image\-ext\-map\fR] [\fB\-\-convert\-images\fR] [\fB\-\-no\-convert\-images\fR] [\fB\-\-image\-quality\fR] [\fB\-\-optimize\-png\fR] [\fB\-\-no\-optimize\-png\fR] [\fB\-\-optimize\-png\-level\fR] [\fB\-\-emoji\-file\fR] [\fB\-\-weights\-file\fR] [\fB\-\-link\-dirs\fR] [\fB\-\-link\-in\-steps\fR] [\fB\-\-no\-link\-in\-steps\fR] [\fB\-\-required\-metadata\fR] [\fB\-\-ignored\-ingredients\-file\fR] [\fB\-\-nav\-file\fR] [\fB\-\-no\-nav\-sync\fR] [\fB\-\-prune\-nav\fR] [\fB\-\-no\-prune\-nav\fR] [\fB\-\-merge\fR] [\fB\-\-no\-merge\fR] [\fB\-\-force\fR] [\fB\-\-watch\fR] [\fB\-\-debounce\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIFILES\fR] [\fIsubcommands\fR]
+\fBcook\-docs\fR [\fB\-v\fR|\fB\-\-version\fR] [\fB\-C\fR|\fB\-\-config\fR] [\fB\-d\fR|\fB\-\-dry\-run\fR] [\fB\-\-no\-dry\-run\fR] [\fB\-j\fR|\fB\-\-jsonify\fR] [\fB\-\-json\-array\fR] [\fB\-\-jobs\fR] [\fB\-i\fR|\fB\-\-ignore\-file\fR] [\fB\-c\fR|\fB\-\-recipe\-search\-root\fR] [\fB\-l\fR|\fB\-\-log\-level\fR] [\fB\-t\fR|\fB\-\-template\-files\fR] [\fB\-w\fR|\fB\-\-word\-wrap\fR] [\fB\-o\fR|\fB\-\-output\-dir\fR] [\fB\-\-assets\-dir\fR] [\fB\-\-image\-ext\fR] [\fB\-\-image\-ext\-map\fR] [\fB\-\-convert\-images\fR] [\fB\-\-no\-convert\-images\fR] [\fB\-\-image\-quality\fR] [\fB\-\-optimize\-png\fR] [\fB\-\-no\-optimize\-png\fR] [\fB\-\-optimize\-png\-level\fR] [\fB\-\-emoji\-file\fR] [\fB\-\-weights\-file\fR] [\fB\-\-link\-dirs\fR] [\fB\-\-link\-in\-steps\fR] [\fB\-\-no\-link\-in\-steps\fR] [\fB\-\-note\-style\fR] [\fB\-\-required\-metadata\fR] [\fB\-\-ignored\-ingredients\-file\fR] [\fB\-\-nav\-file\fR] [\fB\-\-no\-nav\-sync\fR] [\fB\-\-prune\-nav\fR] [\fB\-\-no\-prune\-nav\fR] [\fB\-\-merge\fR] [\fB\-\-no\-merge\fR] [\fB\-\-force\fR] [\fB\-\-watch\fR] [\fB\-\-debounce\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIFILES\fR] [\fIsubcommands\fR]
 .SH DESCRIPTION
 cook\-docs automatically generates markdown documentation for cook recipes from template files
 .SH OPTIONS
@@ -90,6 +90,9 @@ cross\-link matching @ingredient references inside step directions
 \fB\-\-no\-link\-in\-steps\fR
 disable link_in_steps configured in config file or environment
 .TP
+\fB\-\-note\-style\fR \fI<STYLE>\fR
+how Cooklang \*(Aq>\*(Aq notes render: section, admonition, or inline\-admonition
+.TP
 \fB\-\-required\-metadata\fR
 comma\-separated metadata keys required by doctor \-\-check\-recipes (e.g. source,serves)
 .TP
@@ -151,4 +154,4 @@ Check for and install the latest cook\-docs release from GitHub
 cook\-docs\-help(1)
 Print this message or the help of the given subcommand(s)
 .SH VERSION
-vv0.10.2
+vv0.10.3\-dirty
