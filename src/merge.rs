@@ -17,9 +17,9 @@ pub const END_MARKER: &str = "<!-- cook-docs:end -->";
 ///    `<!-- cook-docs:end -->`, replaces only the content between those markers.
 /// 2. **Structure-aware merge**: merges YAML frontmatter (unioning `tags`, keeping manual keys
 ///    and `hero`), preserves H1 emoji/image embeds, preserves custom `##` sections in relative
-///    order, preserves manual `=== "..."` tabs in Ingredients/Instructions, merges `Source`
-///    bullets, preserves manual admonitions (`!!!`/`???`) and ```` ```mermaid ```` diagrams, and
-///    preserves footer reference/footnote definitions.
+///    order, preserves manual `=== "..."` tabs in Ingredients/Instructions, merges `Notes`
+///    paragraphs and `Source` bullets, preserves manual admonitions (`!!!`/`???`) and
+///    ```` ```mermaid ```` diagrams, and preserves footer reference/footnote definitions.
 pub fn merge_markdown(existing: &str, compiled: &str) -> String {
     let existing_norm = existing.replace("\r\n", "\n");
     let compiled_norm = compiled.replace("\r\n", "\n");
@@ -247,6 +247,7 @@ enum StandardSection {
     Ingredients,
     Cookware,
     Instructions,
+    Notes,
     Source,
     Metadata,
     Comments,
@@ -266,6 +267,9 @@ fn classify_h2(heading: &str) -> Option<StandardSection> {
         Some(StandardSection::Metadata)
     } else if low.contains("comments") {
         Some(StandardSection::Comments)
+    } else if let Some(rest) = heading.trim().strip_prefix("## ") {
+        let (_, title) = strip_leading_emoji(rest.trim());
+        (title.trim().eq_ignore_ascii_case("notes")).then_some(StandardSection::Notes)
     } else {
         None
     }
@@ -376,8 +380,7 @@ fn split_h2_sections(lines: &[String]) -> (Vec<String>, Vec<(String, Vec<String>
     (preamble, sections)
 }
 
-fn parse_h1(line: &str) -> Option<(Option<&str>, &str)> {
-    let rest = line.trim().strip_prefix("# ")?.trim();
+fn strip_leading_emoji(rest: &str) -> (Option<&str>, &str) {
     if let Some(after_colon) = rest.strip_prefix(':')
         && let Some(end_colon) = after_colon.find(':')
         && end_colon > 0
@@ -388,7 +391,7 @@ fn parse_h1(line: &str) -> Option<(Option<&str>, &str)> {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+'));
         if valid_shortcode {
             let title = rest[end_colon + 2..].trim();
-            return Some((Some(token), title));
+            return (Some(token), title);
         }
     }
     if let Some((tok, after)) = rest.split_once(char::is_whitespace) {
@@ -396,10 +399,15 @@ fn parse_h1(line: &str) -> Option<(Option<&str>, &str)> {
         let is_unicode_emoji =
             !tok.is_empty() && !tok.is_ascii() && tok.chars().all(|c| !c.is_alphabetic());
         if is_unicode_emoji && !title.is_empty() {
-            return Some((Some(tok), title));
+            return (Some(tok), title);
         }
     }
-    Some((None, rest))
+    (None, rest)
+}
+
+fn parse_h1(line: &str) -> Option<(Option<&str>, &str)> {
+    let rest = line.trim().strip_prefix("# ")?.trim();
+    Some(strip_leading_emoji(rest))
 }
 
 fn is_image_embed(line: &str) -> bool {
@@ -680,6 +688,83 @@ fn merge_source_lines(
     let mut out = Vec::with_capacity(merged.len() + 2);
     out.push(String::new());
     out.extend(merged);
+    out.push(String::new());
+    out
+}
+
+fn split_markdown_blocks(lines: &[String]) -> Vec<Vec<String>> {
+    let mut blocks = Vec::new();
+    let mut current: Vec<String> = Vec::new();
+    let mut fence = FenceState::default();
+    let mut i = 0;
+
+    while i < lines.len() {
+        let line = &lines[i];
+        let was_in_fence = fence.is_in_fence();
+        let toggled = fence.feed(line);
+        if was_in_fence || toggled {
+            current.push(line.clone());
+            i += 1;
+            continue;
+        }
+        if line.trim().is_empty() {
+            let in_admonition = current
+                .first()
+                .is_some_and(|first| is_admonition_start(first));
+            let next_indented = i + 1 < lines.len()
+                && (lines[i + 1].starts_with("    ") || lines[i + 1].starts_with('\t'));
+            if in_admonition && next_indented {
+                current.push(line.clone());
+            } else if !current.is_empty() {
+                while current.last().is_some_and(|l| l.trim().is_empty()) {
+                    current.pop();
+                }
+                if !current.is_empty() {
+                    blocks.push(std::mem::take(&mut current));
+                }
+            }
+            i += 1;
+            continue;
+        }
+        current.push(line.clone());
+        i += 1;
+    }
+
+    while current.last().is_some_and(|l| l.trim().is_empty()) {
+        current.pop();
+    }
+    if !current.is_empty() {
+        blocks.push(current);
+    }
+    blocks
+}
+
+fn merge_notes_lines(existing: &[String], compiled: &[String]) -> Vec<String> {
+    let ex_blocks = split_markdown_blocks(existing);
+    if ex_blocks.is_empty() {
+        return compiled.to_vec();
+    }
+    let co_blocks = split_markdown_blocks(compiled);
+
+    let mut seen: HashSet<String> = ex_blocks
+        .iter()
+        .map(|blk| collapse_ws(&blk.join("\n")))
+        .collect();
+    let mut merged = ex_blocks;
+    for blk in co_blocks {
+        let key = collapse_ws(&blk.join("\n"));
+        if !key.is_empty() && seen.insert(key) {
+            merged.push(blk);
+        }
+    }
+
+    let mut out = vec![String::new()];
+    for (idx, blk) in merged.into_iter().enumerate() {
+        if idx > 0 {
+            out.push(String::new());
+        }
+        out.extend(blk);
+    }
     out.push(String::new());
     out
 }
@@ -1004,11 +1089,13 @@ fn merge_structured(existing: &str, compiled: &str) -> String {
         new_preamble.splice(insert_at..insert_at, inserted);
     }
 
-    // 2. Partition existing sections into Source, manual tabs, and custom sections
+    // 2. Partition existing sections into Notes, Source, manual tabs, and custom sections
     let co_headings_lower: HashSet<String> = co_sections
         .iter()
         .map(|(h, _)| h.to_ascii_lowercase())
         .collect();
+    let mut ex_notes: Option<(String, Vec<String>)> = None;
+    let mut ex_notes_after_source = false;
     let mut ex_source: Option<(String, Vec<String>)> = None;
     let mut ex_tab_sections: HashMap<StandardSection, (String, Vec<String>)> = HashMap::new();
     let mut custom_before_source: Vec<(String, Vec<String>)> = Vec::new();
@@ -1017,6 +1104,14 @@ fn merge_structured(existing: &str, compiled: &str) -> String {
 
     for (heading, sec_lines) in &ex_sections {
         match classify_h2(heading) {
+            Some(StandardSection::Notes) => {
+                if let Some((_, ref mut prev)) = ex_notes {
+                    *prev = merge_notes_lines(prev, sec_lines);
+                } else {
+                    ex_notes_after_source = seen_source;
+                    ex_notes = Some((heading.clone(), sec_lines.clone()));
+                }
+            }
             Some(StandardSection::Source) => {
                 seen_source = true;
                 ex_source = Some((heading.clone(), sec_lines.clone()));
@@ -1039,8 +1134,11 @@ fn merge_structured(existing: &str, compiled: &str) -> String {
         }
     }
 
-    // 3. Rebuild sections from compiled, preserving manual tabs, source links, and custom sections
+    // 3. Rebuild sections from compiled, preserving manual tabs, notes, source links, and custom sections
     let mut merged_sections: Vec<(String, Vec<String>)> = Vec::new();
+    let has_compiled_notes = co_sections
+        .iter()
+        .any(|(h, _)| classify_h2(h) == Some(StandardSection::Notes));
     let has_compiled_source = co_sections
         .iter()
         .any(|(h, _)| classify_h2(h) == Some(StandardSection::Source));
@@ -1059,8 +1157,24 @@ fn merge_structured(existing: &str, compiled: &str) -> String {
             continue;
         }
 
+        if kind == Some(StandardSection::Notes) {
+            if let Some((_, ref ex_note_lines)) = ex_notes {
+                merged_sections.push((heading, merge_notes_lines(ex_note_lines, &sec_lines)));
+            } else {
+                merged_sections.push((heading, sec_lines));
+            }
+            continue;
+        }
+
         if kind == Some(StandardSection::Source) {
             merged_sections.append(&mut custom_before_source);
+            if !has_compiled_notes
+                && !ex_notes_after_source
+                && let Some((ex_h, ex_n)) = ex_notes.take()
+                && !split_markdown_blocks(&ex_n).is_empty()
+            {
+                merged_sections.push((ex_h, ex_n));
+            }
             if let Some((_, ref ex_src_lines)) = ex_source {
                 merged_sections.push((
                     heading,
@@ -1070,6 +1184,13 @@ fn merge_structured(existing: &str, compiled: &str) -> String {
                 merged_sections.push((heading, sec_lines));
             }
             merged_sections.append(&mut custom_after_source);
+            if !has_compiled_notes
+                && ex_notes_after_source
+                && let Some((ex_h, ex_n)) = ex_notes.take()
+                && !split_markdown_blocks(&ex_n).is_empty()
+            {
+                merged_sections.push((ex_h, ex_n));
+            }
             continue;
         }
 
@@ -1078,10 +1199,24 @@ fn merge_structured(existing: &str, compiled: &str) -> String {
 
     if !has_compiled_source {
         merged_sections.extend(custom_before_source);
+        if !has_compiled_notes
+            && !ex_notes_after_source
+            && let Some((ex_h, ex_n)) = ex_notes.take()
+            && !split_markdown_blocks(&ex_n).is_empty()
+        {
+            merged_sections.push((ex_h, ex_n));
+        }
         if let Some((ex_h, ex_src_lines)) = ex_source {
             merged_sections.push((ex_h, ex_src_lines));
         }
         merged_sections.extend(custom_after_source);
+        if !has_compiled_notes
+            && ex_notes_after_source
+            && let Some((ex_h, ex_n)) = ex_notes.take()
+            && !split_markdown_blocks(&ex_n).is_empty()
+        {
+            merged_sections.push((ex_h, ex_n));
+        }
     }
 
     let mut body_lines = new_preamble;
@@ -1723,5 +1858,192 @@ keep blanks
             "admonition inside fence was duplicated:\n{merged}"
         );
         assert_eq!(merged, merge_markdown(&merged, compiled));
+    }
+
+    #[test]
+    fn test_merge_classifies_and_merges_notes_section() {
+        // 1. Existing `## Notes` + compiled `## :memo: Notes` -> single heading, both paragraphs, idempotent
+        let existing_plain = "\
+# Soup
+
+## :salt: Ingredients
+
+- 1 cup water
+
+## Notes
+
+Manual serving tip.
+";
+        let compiled_with_notes = "\
+# Soup
+
+## :salt: Ingredients
+
+- 2 cups water
+
+## :memo: Notes
+
+Compiled prep note.
+";
+        let merged = merge_markdown(existing_plain, compiled_with_notes);
+        assert_eq!(
+            merged.matches("## :memo: Notes").count(),
+            1,
+            "expected single ## :memo: Notes:\n{merged}"
+        );
+        assert!(
+            !merged.contains("\n## Notes"),
+            "duplicate plain ## Notes should not remain:\n{merged}"
+        );
+        assert!(merged.contains("Manual serving tip."), "merged:\n{merged}");
+        assert!(merged.contains("Compiled prep note."), "merged:\n{merged}");
+        assert_eq!(merged, merge_markdown(&merged, compiled_with_notes));
+
+        // 2. Existing manual `## :memo: Notes` + compiled `## :memo: Notes` -> merges without clobbering
+        let existing_memo = "\
+# Soup
+
+## :salt: Ingredients
+
+- 1 cup water
+
+## :memo: Notes
+
+Family variation note.
+";
+        let merged_memo = merge_markdown(existing_memo, compiled_with_notes);
+        assert_eq!(merged_memo.matches("## :memo: Notes").count(), 1);
+        assert!(
+            merged_memo.contains("Family variation note."),
+            "merged:\n{merged_memo}"
+        );
+        assert!(
+            merged_memo.contains("Compiled prep note."),
+            "merged:\n{merged_memo}"
+        );
+        assert_eq!(
+            merged_memo,
+            merge_markdown(&merged_memo, compiled_with_notes)
+        );
+
+        // 3. Previously duplicated `## :memo: Notes` + `## Notes` self-heals into one section
+        let existing_duped = "\
+# Soup
+
+## :salt: Ingredients
+
+- 1 cup water
+
+## :memo: Notes
+
+First note.
+
+## Notes
+
+Second note.
+";
+        let merged_duped = merge_markdown(existing_duped, compiled_with_notes);
+        assert_eq!(
+            merged_duped.matches("## :memo: Notes").count(),
+            1,
+            "merged:\n{merged_duped}"
+        );
+        assert!(
+            !merged_duped.contains("\n## Notes"),
+            "merged:\n{merged_duped}"
+        );
+        assert!(
+            merged_duped.contains("First note."),
+            "merged:\n{merged_duped}"
+        );
+        assert!(
+            merged_duped.contains("Second note."),
+            "merged:\n{merged_duped}"
+        );
+        assert!(
+            merged_duped.contains("Compiled prep note."),
+            "merged:\n{merged_duped}"
+        );
+
+        // 4. Custom `* Notes` headings remain separate custom sections
+        let existing_custom = "\
+# Soup
+
+## :salt: Ingredients
+
+- 1 cup water
+
+## Personal Notes
+
+Keep me separate.
+
+## :memo: Tasting Notes
+
+Bright and citrusy.
+";
+        let merged_custom = merge_markdown(existing_custom, compiled_with_notes);
+        assert!(
+            merged_custom.contains("## :memo: Notes\n\nCompiled prep note."),
+            "merged:\n{merged_custom}"
+        );
+        assert!(
+            merged_custom.contains("## Personal Notes\n\nKeep me separate."),
+            "merged:\n{merged_custom}"
+        );
+        assert!(
+            merged_custom.contains("## :memo: Tasting Notes\n\nBright and citrusy."),
+            "merged:\n{merged_custom}"
+        );
+
+        // 5. Fenced code block inside existing `## :memo: Notes` survives merge with compiled notes
+        let existing_fenced = "\
+# Soup
+
+## :salt: Ingredients
+
+- 1 cup water
+
+## :memo: Notes
+
+```markdown
+Line A
+
+
+Line B
+```
+";
+        let merged_fenced = merge_markdown(existing_fenced, compiled_with_notes);
+        assert!(
+            merged_fenced.contains("```markdown\nLine A\n\n\nLine B\n```"),
+            "merged:\n{merged_fenced}"
+        );
+        assert!(
+            merged_fenced.contains("Compiled prep note."),
+            "merged:\n{merged_fenced}"
+        );
+
+        // 6. Empty `## :memo: Notes` stub is dropped when compiled has no Notes
+        let existing_empty = "\
+# Soup
+
+## :salt: Ingredients
+
+- 1 cup water
+
+## :memo: Notes
+
+";
+        let compiled_no_notes = "\
+# Soup
+
+## :salt: Ingredients
+
+- 2 cups water
+";
+        let merged_empty = merge_markdown(existing_empty, compiled_no_notes);
+        assert!(
+            !merged_empty.contains("## :memo: Notes"),
+            "empty stub should be dropped:\n{merged_empty}"
+        );
     }
 }

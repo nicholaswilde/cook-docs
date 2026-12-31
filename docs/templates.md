@@ -35,7 +35,7 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 
 | Name                                      | Description                                                        |
 |-------------------------------------------|--------------------------------------------------------------------|
-| `cook.headerSection`                      | The main heading (`Metadata.title` when present, otherwise `Info.RecipeName`), optionally prefixed by `titleEmoji` when emoji mappings are configured |
+| `cook.headerSection`                      | The main heading (resolves `title` via `meta` — case-insensitive and `[metadata_aliases]`-aware — otherwise `Info.RecipeName`), optionally prefixed by `titleEmoji` when emoji mappings are configured |
 | `cook.imageSection`                       | The image section                                                               |
 | `cook.lazyImageSection`                   | The lazy-loaded image section (`loading="lazy"`)                                |
 | `cook.tableSection`                       | Servings and total time (`totalTime`: prefers `total time` metadata over timers) |
@@ -44,7 +44,7 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | `cook.stepsSection`                       | The steps section                                                  |
 | `cook.stepsWithQuotedCommentsSection`     | The steps section with comments in [block quotes][8]               |
 | `cook.stepsWithAdmonishedCommentsSection` | The steps section with comments in [admonitions][9]                |
-| `cook.sourceSection`                      | The source section if `source` exists in Metadata                  |
+| `cook.sourceSection`                      | The source section if `source` exists in Metadata (resolved via `meta` — case-insensitive and `[metadata_aliases]`-aware) |
 | `cook.commentsSection`                    | The comments section                                               |
 | `cook.metadataSection`                    | The metadata section. This prints all values in `Metadata`         |
 
@@ -90,7 +90,7 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | Function    | Description                                                                   |
 |-------------|-------------------------------------------------------------------------------|
 | `getSource` | Formats a `source` metadata URL into a Markdown link                          |
-| `sumTimers` | Sums recipe step timers into a total duration string                          |
+| `sumTimers` | Sums recipe step timers into a total duration string (uses the upper bound for timer ranges) |
 | `totalTime` | Uses `total time` / `total_time` / `totaltime` metadata (via `metadata_aliases`) when present, otherwise falls back to `sumTimers` |
 | `meta`      | Resolves a canonical or aliased metadata key (`meta . "serves"`, `meta . "prep_time"`) using built-in + `[metadata_aliases]` groups |
 | `toYaml`    | Formats a structured value (list, map, or scalar) as deterministic YAML       |
@@ -98,7 +98,7 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | `ingredientEmoji` | Looks up an ingredient emoji shortcode or Unicode glyph (or `""` if unmapped) |
 | `cookwareEmoji` | Looks up a cookware emoji shortcode or Unicode glyph (or `""` if unmapped)  |
 | `titleEmoji` | Resolves a recipe header emoji from title mappings or `[emoji.categories]` fallback (`titleEmoji .`, `titleEmoji .Info.RecipeName`, or `titleEmoji .Info.RecipeName .Info.Categories`); returns `""` when title already starts with an emoji |
-| `toGrams`   | Converts volumetric measurements (using `weights_file`) and imperial mass units (`oz`, `lb`) directly to rounded grams (`toGrams .Amount .Name`) |
+| `toGrams`   | Converts volumetric measurements (using `weights_file`) and imperial mass units (`oz`, `lb`) directly to rounded grams (`toGrams .Amount .Name`), converting both bounds for numeric ranges (e.g. `1-2 cups` -> `120-240`) |
 | `linkRecipe` | Cross-links an ingredient/recipe name to `[Name](relative/path.md)` (excluding self-links) |
 | `scale`     | Scales a recipe, ingredient list, amount, number, or fraction/range string (`scale 0.5 .Ingredients`) |
 | `lower`     | Converts a string to lowercase                                                |

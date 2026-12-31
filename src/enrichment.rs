@@ -1061,7 +1061,37 @@ impl RecipeLinkIndex {
             }
         }
 
-        Self { entries }
+        let mut index = Self { entries };
+        for (canonical, aliases) in &config.ingredient_aliases {
+            let Some(target) = index.lookup(canonical).map(Path::to_path_buf) else {
+                continue;
+            };
+            for alias in aliases {
+                let norm_alias = normalize_text(alias);
+                if !norm_alias.is_empty() {
+                    index
+                        .entries
+                        .entry(norm_alias)
+                        .or_insert_with(|| target.clone());
+                }
+                let alias_slug = crate::cook::slugify_filename(alias);
+                if !alias_slug.is_empty() {
+                    index
+                        .entries
+                        .entry(alias_slug.clone())
+                        .or_insert_with(|| target.clone());
+                    let spaced = alias_slug.replace('-', " ");
+                    if !spaced.is_empty() {
+                        index
+                            .entries
+                            .entry(spaced)
+                            .or_insert_with(|| target.clone());
+                    }
+                }
+            }
+        }
+
+        index
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1801,5 +1831,69 @@ weights:
             aliases.lookup_in_gtmpl(&map, "heat").as_deref(),
             Some("5000")
         );
+    }
+
+    #[test]
+    fn test_wave5_recipe_link_index_ingredient_aliases() {
+        let dir = TempDir::new("wave5_ing_aliases");
+        let sauces = dir.0.join("sauces");
+        let mains = dir.0.join("mains");
+        fs::create_dir_all(&sauces).unwrap();
+        fs::create_dir_all(&mains).unwrap();
+
+        fs::write(
+            sauces.join("Vegetarian Terasi.cook"),
+            "Mix @miso{1%tbsp}.\n",
+        )
+        .unwrap();
+        fs::write(sauces.join("Cashew Crema.cook"), "Blend @cashews{1%cup}.\n").unwrap();
+        fs::write(sauces.join("Belacan.cook"), "Ferment @shrimp{1%cup}.\n").unwrap();
+
+        let mut cfg = Config {
+            ignore_file: String::new(),
+            recipe_search_root: dir.0.to_string_lossy().to_string(),
+            link_dirs: vec!["sauces".to_string()],
+            ..Config::default()
+        };
+        cfg.ingredient_aliases.insert(
+            "vegetarian terasi".to_string(),
+            vec![
+                "terasi".to_string(),
+                "shrimp paste".to_string(),
+                "belacan".to_string(),
+            ],
+        );
+        cfg.ingredient_aliases
+            .insert("cashew-crema".to_string(), vec!["cashew cream".to_string()]);
+        cfg.ingredient_aliases
+            .insert("nonexistent-sauce".to_string(), vec!["ghost".to_string()]);
+
+        let index = RecipeLinkIndex::build(&cfg);
+        let main_out = mains.join("stir-fry.md");
+        let terasi_out = sauces.join("vegetarian-terasi.md");
+
+        // Canonical by name
+        assert_eq!(
+            index.link("terasi", &main_out),
+            "[terasi](../sauces/vegetarian-terasi.md)"
+        );
+        assert_eq!(
+            index.link_with_display("shrimp paste", "Shrimp Paste", &main_out),
+            "[Shrimp Paste](../sauces/vegetarian-terasi.md)"
+        );
+        // Canonical by slug
+        assert_eq!(
+            index.link("cashew cream", &main_out),
+            "[cashew cream](../sauces/cashew-crema.md)"
+        );
+        // Real recipe name takes precedence over alias of the same name
+        assert_eq!(
+            index.link("belacan", &main_out),
+            "[belacan](../sauces/belacan.md)"
+        );
+        // Self-link exclusion still holds for aliases pointing at current recipe
+        assert_eq!(index.link("terasi", &terasi_out), "terasi");
+        // Unknown canonical target creates no broken link
+        assert_eq!(index.link("ghost", &main_out), "ghost");
     }
 }

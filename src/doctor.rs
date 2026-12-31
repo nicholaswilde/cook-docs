@@ -50,12 +50,8 @@ impl DoctorReport {
         Self::with_options(checks, strict, &[])
     }
 
-    /// Build a `DoctorReport` summary with global or category-scoped strictness (`--strict-only`).
-    pub fn with_options(
-        checks: Vec<DoctorCheck>,
-        strict: bool,
-        strict_only: &[RecipeCheckKind],
-    ) -> Self {
+    /// Build a `DoctorReport` summary with global or category/rule/kind-scoped strictness (`--strict-only`).
+    pub fn with_options(checks: Vec<DoctorCheck>, strict: bool, strict_only: &[String]) -> Self {
         let ok = checks
             .iter()
             .filter(|c| c.severity == CheckSeverity::Ok)
@@ -71,7 +67,7 @@ impl DoctorReport {
         let total_checks = checks.len();
         let strict_warn = checks.iter().any(|c| {
             c.severity == CheckSeverity::Warning
-                && strict_only.iter().any(|k| k.matches_category(&c.category))
+                && strict_only.iter().any(|s| check_matches_selector(c, s))
         });
         let healthy = errors == 0 && (!strict || warnings == 0) && !strict_warn;
         Self {
@@ -83,6 +79,36 @@ impl DoctorReport {
             healthy,
         }
     }
+}
+
+fn check_matches_selector(check: &DoctorCheck, selector: &str) -> bool {
+    let sel = selector.trim().to_ascii_lowercase();
+    if sel.is_empty() {
+        return false;
+    }
+    if check.category.eq_ignore_ascii_case(&sel) {
+        return true;
+    }
+    if RecipeCheckKind::parse(&sel)
+        .ok()
+        .is_some_and(|k| k.matches_category(&check.category))
+    {
+        return true;
+    }
+    if let Some(details) = &check.details {
+        if let Some(rule) = details.get("rule").and_then(JsonValue::as_str)
+            && rule.eq_ignore_ascii_case(&sel)
+        {
+            return true;
+        }
+        if let Some(kind) = details.get("kind").and_then(JsonValue::as_str)
+            && (kind.eq_ignore_ascii_case(&sel)
+                || format!("{}_{}", check.category, kind).eq_ignore_ascii_case(&sel))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -130,7 +156,8 @@ pub struct DoctorOptions {
     pub only: Vec<RecipeCheckKind>,
     pub ignore_warnings: bool,
     pub ignore_rules: Vec<String>,
-    pub strict_only: Vec<RecipeCheckKind>,
+    pub strict_only: Vec<String>,
+    pub include_unbacked_docs: bool,
 }
 
 /// Run all diagnostic checks for `cook-docs`.
@@ -201,6 +228,7 @@ pub fn run_doctor_with_options(
             check_weights_file(&config.weights_file, &mut checks);
             let ignored_ingredients = check_ignored_ingredients_config(config, &mut checks);
             check_convert_images(&config.convert_images, &mut checks);
+            check_optimize_png(config.optimize_png, &mut checks);
             check_nav_file(&config.nav_file, &mut checks);
 
             if options.check_recipes || !options.only.is_empty() {
@@ -214,8 +242,14 @@ pub fn run_doctor_with_options(
             }
             if (options.check_recipes && options.only.is_empty())
                 || options.only.contains(&RecipeCheckKind::Nav)
+                || options.include_unbacked_docs
             {
-                checks.extend(check_nav_entries(&recipes, config, &options.only));
+                checks.extend(check_nav_entries(
+                    &recipes,
+                    config,
+                    &options.only,
+                    options.include_unbacked_docs,
+                ));
             }
         }
         Err(err) => {
@@ -231,17 +265,10 @@ pub fn run_doctor_with_options(
 
     if !options.ignore_rules.is_empty() {
         checks.retain(|c| {
-            let cat_lc = c.category.to_ascii_lowercase();
-            let rule_lc = c
-                .details
-                .as_ref()
-                .and_then(|d| d.get("rule"))
-                .and_then(JsonValue::as_str)
-                .map(|s| s.to_ascii_lowercase());
             !options
                 .ignore_rules
                 .iter()
-                .any(|r| r == &cat_lc || rule_lc.as_deref() == Some(r.as_str()))
+                .any(|r| check_matches_selector(c, r))
         });
     }
     if options.ignore_warnings {
@@ -441,6 +468,41 @@ fn check_convert_images(convert_images: &str, checks: &mut Vec<DoctorCheck>) {
     }
 }
 
+fn check_optimize_png_with_bin(
+    optimize_png: bool,
+    oxipng_bin: &str,
+    checks: &mut Vec<DoctorCheck>,
+) {
+    if !optimize_png {
+        return;
+    }
+    match std::process::Command::new(oxipng_bin)
+        .arg("--version")
+        .output()
+    {
+        Ok(out) if out.status.success() => checks.push(DoctorCheck {
+            category: "optimize_png".into(),
+            severity: CheckSeverity::Ok,
+            message: "PNG optimizer available (oxipng)".into(),
+            path: None,
+            details: None,
+        }),
+        _ => checks.push(DoctorCheck {
+            category: "optimize_png".into(),
+            severity: CheckSeverity::Warning,
+            message:
+                "optimize_png = true requires 'oxipng' on PATH (will fall back to raw PNG copy)"
+                    .into(),
+            path: None,
+            details: None,
+        }),
+    }
+}
+
+fn check_optimize_png(optimize_png: bool, checks: &mut Vec<DoctorCheck>) {
+    check_optimize_png_with_bin(optimize_png, "oxipng", checks);
+}
+
 fn check_nav_file(nav_file: &str, checks: &mut Vec<DoctorCheck>) {
     if nav_file.trim().is_empty() {
         return;
@@ -537,6 +599,40 @@ fn syntax_warning_rule(msg: &str, source_line: Option<&str>) -> &'static str {
         || source_line.is_some_and(|l| l.trim_start().starts_with(">>"))
     {
         "deprecated_metadata_syntax"
+    } else if lc.contains("unsupported value for key") {
+        "unsupported_metadata_value"
+    } else if lc.contains("empty quantity unit") {
+        "empty_quantity_unit"
+    } else if lc.contains("empty quantity value") {
+        "empty_quantity_value"
+    } else if lc.contains("invalid single word name") {
+        "invalid_single_word_name"
+    } else if lc.contains("invalid yaml frontmatter") {
+        "invalid_yaml_frontmatter"
+    } else if lc.contains("unknown config metadata key") {
+        "unknown_config_metadata_key"
+    } else if lc.contains("empty metadata value") {
+        "empty_metadata_value"
+    } else if lc.contains("metadata block is invalid") {
+        "invalid_metadata_block"
+    } else if lc.contains("section block is invalid") {
+        "invalid_section_block"
+    } else if lc.contains("invalid timer quantity") {
+        "invalid_timer_quantity"
+    } else if lc.contains("cannot have a note") {
+        "invalid_component_note"
+    } else if lc.contains("time overrid") {
+        "time_overridden"
+    } else if lc.contains("incompatible units") {
+        "incompatible_units"
+    } else if lc.contains("text value may prevent") {
+        "text_quantity_value"
+    } else if lc.contains("unnecessary scaling lock") {
+        "unnecessary_scaling_lock"
+    } else if lc.contains("redundant ") && lc.contains("modifier") {
+        "redundant_modifier"
+    } else if lc.contains("ignoring ") {
+        "ignored_mode_content"
     } else {
         "syntax_warning"
     }
@@ -546,15 +642,19 @@ fn check_nav_entries(
     recipes: &[PathBuf],
     config: &Config,
     only: &[RecipeCheckKind],
+    include_unbacked_docs: bool,
 ) -> Vec<DoctorCheck> {
     if config.nav_file.trim().is_empty() {
-        if only == [RecipeCheckKind::Nav] {
+        if only == [RecipeCheckKind::Nav] || include_unbacked_docs {
             return vec![DoctorCheck {
                 category: "nav".into(),
                 severity: CheckSeverity::Warning,
                 message: "No nav_file configured; skipping nav integrity audit".into(),
                 path: None,
-                details: Some(serde_json::json!({ "kind": "unconfigured" })),
+                details: Some(serde_json::json!({
+                    "kind": "unconfigured",
+                    "rule": "nav_unconfigured",
+                })),
             }];
         }
         return Vec::new();
@@ -562,35 +662,28 @@ fn check_nav_entries(
 
     let nav_path = PathBuf::from(config.nav_file.trim());
     let docs_dir_hint = crate::nav::read_nav_docs_dir(&nav_path);
-    let expected: Vec<crate::nav::NavEntry> = recipes
-        .iter()
-        .map(|p| {
-            let p_str = p.to_string_lossy();
-            let title = crate::cook::get_recipe_name(&p_str);
-            let out_path = crate::cook::get_new_recipe_path(&p_str, &title, config);
-            crate::nav::derive_nav_entry_from_paths(
-                &title,
-                Path::new(&out_path),
-                &config.output_dir,
-                &config.recipe_search_root,
-                &nav_path,
-                docs_dir_hint.as_deref(),
-            )
-        })
-        .collect();
-
-    let audit = match crate::nav::audit_nav_file(&nav_path, &expected) {
-        Ok(a) => a,
-        Err(err) => {
-            return vec![DoctorCheck {
-                category: "nav".into(),
-                severity: CheckSeverity::Error,
-                message: format!("Nav audit failed: {err}"),
-                path: Some(nav_path),
-                details: None,
-            }];
+    let expected = crate::nav::expected_nav_entries(recipes, config, &nav_path);
+    let scan_dir = include_unbacked_docs.then(|| {
+        if !config.output_dir.trim().is_empty() {
+            PathBuf::from(config.output_dir.trim())
+        } else {
+            crate::nav::resolve_nav_docs_root(&nav_path, docs_dir_hint.as_deref())
         }
-    };
+    });
+
+    let audit =
+        match crate::nav::audit_nav_file_with_options(&nav_path, &expected, scan_dir.as_deref()) {
+            Ok(a) => a,
+            Err(err) => {
+                return vec![DoctorCheck {
+                    category: "nav".into(),
+                    severity: CheckSeverity::Error,
+                    message: format!("Nav audit failed: {err}"),
+                    path: Some(nav_path),
+                    details: None,
+                }];
+            }
+        };
 
     let mut checks = Vec::new();
     for b in &audit.broken_entries {
@@ -607,6 +700,7 @@ fn check_nav_entries(
             path: Some(nav_path.clone()),
             details: Some(serde_json::json!({
                 "kind": "broken",
+                "rule": "nav_broken",
                 "section": b.section,
                 "title": b.title,
                 "rel_path": b.rel_path,
@@ -627,6 +721,7 @@ fn check_nav_entries(
             path: Some(nav_path.clone()),
             details: Some(serde_json::json!({
                 "kind": "duplicate",
+                "rule": "nav_duplicate",
                 "section": d.section,
                 "title": d.title,
                 "rel_path": d.rel_path,
@@ -646,8 +741,26 @@ fn check_nav_entries(
             path: Some(nav_path.clone()),
             details: Some(serde_json::json!({
                 "kind": "missing",
+                "rule": "nav_missing",
                 "title": m.title,
                 "rel_path": m.rel_path,
+            })),
+        });
+    }
+    for rel_path in &audit.unbacked_docs {
+        checks.push(DoctorCheck {
+            category: "nav".into(),
+            severity: CheckSeverity::Warning,
+            message: format!(
+                "Unlinked Markdown doc '{}' absent from {}",
+                rel_path,
+                nav_path.display()
+            ),
+            path: Some(nav_path.clone()),
+            details: Some(serde_json::json!({
+                "kind": "unbacked",
+                "rule": "nav_unbacked",
+                "rel_path": rel_path,
             })),
         });
     }
@@ -2224,6 +2337,7 @@ mod tests {
                 ignore_warnings: false,
                 ignore_rules: Vec::new(),
                 strict_only: Vec::new(),
+                include_unbacked_docs: false,
             },
         );
         let emoji_chk = rep
@@ -2272,6 +2386,7 @@ mod tests {
                 ignore_warnings: true,
                 ignore_rules: Vec::new(),
                 strict_only: Vec::new(),
+                include_unbacked_docs: false,
             },
         );
         assert_eq!(rep_no_warn.warnings, 0);
@@ -2287,11 +2402,189 @@ mod tests {
                 only: vec![RecipeCheckKind::Syntax, RecipeCheckKind::Emojis],
                 ignore_warnings: false,
                 ignore_rules: Vec::new(),
-                strict_only: vec![RecipeCheckKind::Emojis],
+                strict_only: vec!["emojis".to_string()],
+                include_unbacked_docs: false,
             },
         );
         assert!(!rep_strict_emojis.healthy);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_wave3_syntax_warning_rules_and_nav_subkind_filters() {
+        // 1. Distinct cooklang-rs warning classifications (#124)
+        assert_eq!(
+            syntax_warning_rule("line 2: Unsupported value for key: 'servings'", None),
+            "unsupported_metadata_value"
+        );
+        assert_eq!(
+            syntax_warning_rule("line 3: Empty quantity unit", None),
+            "empty_quantity_unit"
+        );
+        assert_eq!(
+            syntax_warning_rule(
+                "line 4: Invalid single word name, the component will be ignored",
+                None
+            ),
+            "invalid_single_word_name"
+        );
+        assert_eq!(
+            syntax_warning_rule("line 1: deprecated syntax", Some(">> source: x")),
+            "deprecated_metadata_syntax"
+        );
+        assert_eq!(
+            syntax_warning_rule("line 5: Some future warning", None),
+            "syntax_warning"
+        );
+
+        let dir = std::env::temp_dir().join(format!(
+            "cook_docs_doctor_wave3_{}_{}",
+            std::process::id(),
+            PROBE_COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        let cook = dir.join("cook");
+        let docs = dir.join("docs");
+        fs::create_dir_all(cook.join("breads")).unwrap();
+        fs::create_dir_all(docs.join("breads")).unwrap();
+        fs::create_dir_all(docs.join("notes")).unwrap();
+
+        fs::write(
+            cook.join("breads/Sourdough.cook"),
+            "---\nservings: 2 loaves\n---\nMix @flour{1%} with @,salt.\n",
+        )
+        .unwrap();
+        fs::write(cook.join("breads/Missing.cook"), "Bake @flour{500%g}.\n").unwrap();
+        fs::write(docs.join("breads/sourdough.md"), "# Sourdough\n").unwrap();
+        fs::write(docs.join("notes/orphan.md"), "# Orphan\n").unwrap();
+        fs::write(docs.join("breads/missing.md"), "# Missing\n").unwrap();
+
+        let nav_path = dir.join("zensical.toml");
+        fs::write(
+            &nav_path,
+            "\
+[project]
+docs_dir = \"docs\"
+nav = [
+  { Breads = [
+    { Sourdough = \"breads/sourdough.md\" },
+    { Sourdough = \"breads/sourdough.md\" },
+  ] },
+]
+",
+        )
+        .unwrap();
+
+        let cfg = Config {
+            recipe_search_root: cook.to_string_lossy().to_string(),
+            output_dir: docs.to_string_lossy().to_string(),
+            ignore_file: String::new(),
+            nav_file: nav_path.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+
+        // 2. Ignoring unsupported_metadata_value keeps empty_quantity_unit and invalid_single_word_name
+        let rep_syntax = run_doctor_with_options(
+            None,
+            &Ok(cfg.clone()),
+            DoctorOptions {
+                only: vec![RecipeCheckKind::Syntax],
+                ignore_rules: vec!["unsupported_metadata_value".to_string()],
+                ..DoctorOptions::default()
+            },
+        );
+        let rules: Vec<&str> = rep_syntax
+            .checks
+            .iter()
+            .filter_map(|c| c.details.as_ref()?.get("rule")?.as_str())
+            .collect();
+        assert!(
+            !rules.contains(&"unsupported_metadata_value"),
+            "rules: {rules:?}"
+        );
+        assert!(rules.contains(&"empty_quantity_unit"), "rules: {rules:?}");
+        assert!(
+            rules.contains(&"invalid_single_word_name"),
+            "rules: {rules:?}"
+        );
+
+        // 3. --ignore-rule nav_missing ignores missing nav while keeping duplicate & unbacked (#121)
+        let rep_nav = run_doctor_with_options(
+            None,
+            &Ok(cfg.clone()),
+            DoctorOptions {
+                only: vec![RecipeCheckKind::Nav],
+                ignore_rules: vec!["nav_missing".to_string()],
+                strict_only: vec!["nav_duplicate".to_string()],
+                include_unbacked_docs: true,
+                ..DoctorOptions::default()
+            },
+        );
+        assert!(!rep_nav.healthy, "nav_duplicate should fail strict_only");
+        assert!(
+            !rep_nav
+                .checks
+                .iter()
+                .any(|c| c.details.as_ref().is_some_and(|d| d["kind"] == "missing")),
+            "missing should be ignored: {rep_nav:#?}"
+        );
+        assert!(
+            rep_nav.checks.iter().any(|c| c
+                .details
+                .as_ref()
+                .is_some_and(|d| d["kind"] == "unbacked"
+                    && d["rule"] == "nav_unbacked"
+                    && d["rel_path"] == "notes/orphan.md")),
+            "unbacked orphan should be reported: {rep_nav:#?}"
+        );
+        assert!(
+            !rep_nav
+                .checks
+                .iter()
+                .any(|c| c.details.as_ref().is_some_and(
+                    |d| d["kind"] == "unbacked" && d["rel_path"] == "breads/missing.md"
+                )),
+            ".cook-backed missing.md must not double-report as unbacked: {rep_nav:#?}"
+        );
+
+        // 4. Bare kind `duplicate` in --ignore-rule and `nav_missing` allowed with strict_only nav_broken
+        let rep_ok = run_doctor_with_options(
+            None,
+            &Ok(cfg),
+            DoctorOptions {
+                only: vec![RecipeCheckKind::Nav],
+                ignore_rules: vec!["duplicate".to_string()],
+                strict_only: vec!["nav_broken".to_string()],
+                ..DoctorOptions::default()
+            },
+        );
+        assert!(
+            rep_ok.healthy,
+            "missing warning should not fail strict_only nav_broken: {rep_ok:#?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_wave4_check_optimize_png_availability() {
+        let mut checks_off = Vec::new();
+        check_optimize_png_with_bin(false, "nonexistent-oxipng-binary-xyz", &mut checks_off);
+        assert!(checks_off.is_empty());
+
+        let mut checks_missing = Vec::new();
+        check_optimize_png_with_bin(true, "nonexistent-oxipng-binary-xyz", &mut checks_missing);
+        assert_eq!(checks_missing.len(), 1);
+        assert_eq!(checks_missing[0].category, "optimize_png");
+        assert_eq!(checks_missing[0].severity, CheckSeverity::Warning);
+
+        #[cfg(unix)]
+        {
+            let mut checks_ok = Vec::new();
+            check_optimize_png_with_bin(true, "echo", &mut checks_ok);
+            assert_eq!(checks_ok.len(), 1);
+            assert_eq!(checks_ok[0].category, "optimize_png");
+            assert_eq!(checks_ok[0].severity, CheckSeverity::Ok);
+        }
     }
 }

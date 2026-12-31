@@ -41,6 +41,7 @@ fn main() {
             ignore_warnings,
             ignore_rules,
             strict_only,
+            include_unbacked_docs,
             config_path,
             config_result,
         }) => {
@@ -54,6 +55,7 @@ fn main() {
                     ignore_warnings,
                     ignore_rules,
                     strict_only,
+                    include_unbacked_docs,
                 },
             );
             if json {
@@ -76,6 +78,20 @@ fn main() {
                 std::process::exit(1);
             }
             return;
+        }
+        Ok(cook_docs::config::CliAction::Nav {
+            action,
+            json,
+            config,
+        }) => {
+            match cook_docs::nav::run_nav_command(action, &config, json, &mut std::io::stdout()) {
+                Ok(true) => return,
+                Ok(false) => std::process::exit(1),
+                Err(e) => {
+                    eprintln!("{}", e);
+                    std::process::exit(1);
+                }
+            }
         }
         Ok(cook_docs::config::CliAction::SelfUpdate {
             check,

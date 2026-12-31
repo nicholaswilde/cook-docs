@@ -38,10 +38,10 @@ Render one or more specific recipes while keeping `--recipe-search-root` as the 
 cook-docs -c ./cook -o ./docs --assets-dir ./docs/assets/images ./cook/breads/Bagels.cook
 # Override Info.ImageSlug selectively by source extension (keeps .png untouched):
 cook-docs -c ./cook -o ./docs --assets-dir ./docs/assets/images --image-ext-map jpg=webp,jpeg=webp ./cook/breads/Bagels.cook
-# Convert .jpg/.jpeg assets directly to WebP on copy (skips up-to-date .webp unless --force; falls back to .jpg/.jpeg if cwebp fails):
+# Convert .jpg/.jpeg assets directly to WebP on copy (skips up-to-date .webp unless --force; retries truncated JPEGs via pure-Rust decoder; falls back to .jpg/.jpeg if conversion still fails):
 cook-docs -c ./cook -o ./docs --assets-dir ./docs/assets/images --convert-images webp --image-quality 80 ./cook/breads/Bagels.cook
 # Optimize copied .png assets with oxipng when installed (skips up-to-date .png unless --force):
-cook-docs -c ./cook -o ./docs --assets-dir ./docs/assets/images --optimize-png ./cook/breads/Bagels.cook
+cook-docs -c ./cook -o ./docs --assets-dir ./docs/assets/images --optimize-png --optimize-png-level 4 ./cook/breads/Bagels.cook
 # Enrich output with emojis, gram weights, and internal recipe cross-links (ingredients + step directions):
 cook-docs -c ./cook -o ./docs --emoji-file ./includes/emoji.yaml --weights-file ./includes/weights.yaml --link-dirs sauces-and-dressings,ingredients --link-in-steps ./cook/mains/Tacos.cook
 ```
@@ -86,7 +86,7 @@ cook-docs -c ./cook -o ./docs --force ./cook/breads/Bagels.cook
 `--merge` supports two modes automatically:
 
 1. **HTML region markers**: if an existing Markdown file contains `<!-- cook-docs:begin -->` and `<!-- cook-docs:end -->`, only the content between those markers is replaced.
-2. **Structure-aware merge**: when no markers are present, `cook-docs` merges YAML frontmatter (unioning `tags` and preserving manual keys such as `hero`), preserves manual H1 emojis and image embeds (dropping orphaned reference definitions such as `[1]:` when a compiled template switches a preamble image from reference-style to inline), preserves custom `##` sections in relative order, keeps manual `=== "..."` content tabs, merges `## Source` bullets without duplicating URLs, and preserves manual admonitions (`!!!`/`???`), `mermaid` diagrams, reference links, and footnotes.
+2. **Structure-aware merge**: when no markers are present, `cook-docs` merges YAML frontmatter (unioning `tags` and preserving manual keys such as `hero`), preserves manual H1 emojis and image embeds (dropping orphaned reference definitions such as `[1]:` when a compiled template switches a preamble image from reference-style to inline), preserves custom `##` sections in relative order, keeps manual `=== "..."` content tabs, merges `## Notes` paragraphs (normalizing plain `## Notes` and `## :memo: Notes` without duplicating headings or clobbering manual paragraphs), merges `## Source` bullets without duplicating URLs, and preserves manual admonitions (`!!!`/`???`), `mermaid` diagrams, reference links, and footnotes.
 
 ## :eyes: Watch Mode
 
@@ -125,9 +125,15 @@ cook-docs -c ./cook -o ./docs --nav-file ./zensical.toml --prune-nav
 
 # Keep navigation synchronized automatically in watch mode
 cook-docs watch -c ./cook -o ./docs --nav-file ./zensical.toml
+
+# Standalone navigation operations (no recipe render pass required):
+cook-docs -c ./cook -o ./docs --nav-file ./zensical.toml nav audit --strict --include-unbacked-docs --json
+cook-docs --nav-file ./zensical.toml --dry-run nav dedupe
+cook-docs --nav-file ./zensical.toml nav prune --json
+cook-docs -c ./cook -o ./docs --nav-file ./zensical.toml nav sync --prune
 ```
 
-`cook-docs` locates the most specific matching category or subcategory list (matching existing leaf paths first, then section names, then parent categories), cleans up stale entries when recipes move across sections, optionally removes broken local links with `--prune-nav`, deduplicates repeated entries, sorts leaves alphabetically, and preserves comments and unrelated configuration sections.
+`cook-docs` locates the most specific matching category or subcategory list (matching existing leaf paths first, then section names, then parent categories), cleans up stale entries when recipes move across sections, optionally removes broken local links with `--prune-nav` (or standalone `nav prune`), deduplicates repeated entries (`nav dedupe`), sorts leaves alphabetically, and preserves comments and unrelated configuration sections.
 
 ## :stethoscope: Doctor Diagnostics
 
@@ -141,27 +147,27 @@ cook-docs doc
 cook-docs doctor --json
 ```
 
-Pass `--check-recipes` (with optional positional `.cook` files or directories) to run recipe-level validation checks, `--only <CATEGORIES>` to filter specific check categories (`syntax`, `images`, `metadata`, `emojis`, `ignored`, `nav`), `--strict` to exit non-zero on all warnings, `--strict-only <CATEGORIES>` to fail only on warnings from specific categories, `--ignore-warnings` to drop warning checks, or `--ignore-rule <RULES>` to suppress specific rules (e.g., `deprecated_metadata_syntax`):
+Pass `--check-recipes` (with optional positional `.cook` files or directories) to run recipe-level validation checks, `--only <CATEGORIES>` to filter specific check categories (`syntax`, `images`, `metadata`, `emojis`, `ignored`, `nav`), `--strict` to exit non-zero on all warnings, `--strict-only <SELECTORS>` to fail only on warnings matching specific categories, rules, or nav sub-kinds, `--ignore-warnings` to drop warning checks, `--ignore-rule <RULES>` to suppress specific categories, rules, or nav sub-kinds, or `--include-unbacked-docs` to warn on Markdown files in `output_dir` absent from `nav_file`:
 
 ```bash
 # Validate Cooklang syntax, companion images, required metadata, emoji mappings, ignored ingredients, and nav:
 cook-docs -c ./cook --emoji-file ./includes/emoji.yaml --required-metadata source,serves --nav-file ./zensical.toml doctor --check-recipes
 # Run only syntax and ignored-ingredient checks in strict CI mode:
 cook-docs -c ./cook --ignored-ingredients-file ./cook/config/ignored_ingredients.yaml doctor --check-recipes --only syntax,ignored --strict
-# Ignore legacy >> deprecation warnings while keeping emoji warnings strict:
-cook-docs -c ./cook --emoji-file ./includes/emoji.yaml doctor --only syntax,emojis --ignore-rule deprecated_metadata_syntax --strict-only emojis --json
-# Audit nav integrity (broken, duplicate, missing entries):
-cook-docs -c ./cook -o ./docs --nav-file ./zensical.toml doctor --only nav --json
+# Ignore legacy >> deprecation or unsupported metadata value warnings while keeping emoji warnings strict:
+cook-docs -c ./cook --emoji-file ./includes/emoji.yaml doctor --only syntax,emojis --ignore-rule deprecated_metadata_syntax,unsupported_metadata_value --strict-only emojis --json
+# Audit nav integrity (broken, duplicate, missing, unbacked), ignoring missing legacy entries while failing on duplicates:
+cook-docs -c ./cook -o ./docs --nav-file ./zensical.toml doctor --only nav --ignore-rule nav_missing --strict-only nav_duplicate --include-unbacked-docs --json
 ```
 
 Recipe and nav checks cover:
 
-- **Cooklang syntax (`recipe_syntax`)**: strict parse errors (`[ERROR]`) and parser warnings (`[WARN]`) with structured `details` (`line`, `rule`)
+- **Cooklang syntax (`recipe_syntax`)**: strict parse errors (`[ERROR]`) and parser warnings (`[WARN]`) with structured `details` (`line`, distinct `rule` names such as `deprecated_metadata_syntax`, `unsupported_metadata_value`, `empty_quantity_unit`, `empty_quantity_value`, `invalid_single_word_name`, `invalid_timer_quantity`, `invalid_component_note`, `incompatible_units`, etc.)
 - **Companion images (`recipe_images`)**: warns when no matching `.webp`, `.jpg`, `.jpeg`, or `.png` image exists alongside a recipe
 - **Required metadata (`recipe_metadata`)**: errors when any key listed in `required_metadata` / `--required-metadata` is missing or empty (`details.missing_keys`)
 - **Unmapped emojis (`recipe_emojis`)**: warns about ingredients or cookware missing from `emoji_file` / inline `emoji` (`details.unmapped_ingredients`, `details.unmapped_cookware`)
 - **Ignored ingredients (`recipe_ignored`)**: warns when a `.cook` file tags an ingredient listed in `ignored_ingredients_file` or `ignored_ingredients` with `@` (`details.ignored_ingredients`)
-- **Navigation integrity (`nav`)**: errors on broken local links and warns on duplicate or missing entries in `zensical.toml` / `mkdocs.yml` (`details.kind`, `section`, `title`, `rel_path`)
+- **Navigation integrity (`nav`)**: errors on broken local links and warns on duplicate, missing, or (with `--include-unbacked-docs`) unbacked Markdown files in `zensical.toml` / `mkdocs.yml` (`details.kind`, `details.rule`: `nav_broken`, `nav_duplicate`, `nav_missing`, `nav_unbacked`, `section`, `title`, `rel_path`)
 
 Passing `--only` implies `--check-recipes`. Exits non-zero when errors are detected (or on warnings with `--strict` / matching `--strict-only`).
 
