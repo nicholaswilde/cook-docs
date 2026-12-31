@@ -2092,6 +2092,7 @@ weights:
         let aliases = MetadataAliases::from_config(&cfg);
         assert!(aliases.is_servings_key("Serving Size"));
         assert!(aliases.is_servings_key("yield"));
+        assert!(aliases.is_servings_key("makes"));
         assert!(aliases.is_total_time_key("total time"));
         assert!(aliases.is_total_time_key("totaltime"));
         assert_eq!(aliases.canonical_key("prep time"), "prep_time");
@@ -2252,6 +2253,7 @@ weights:
         assert_eq!(aliases.canonical_key("time.prep"), "prep_time");
         assert_eq!(aliases.canonical_key("time.cook"), "cook_time");
         assert_eq!(aliases.canonical_key("yield"), "serves");
+        assert_eq!(aliases.canonical_key("makes"), "serves");
         assert_eq!(aliases.canonical_key("category"), "course");
         assert_eq!(aliases.canonical_key("introduction"), "description");
         assert_eq!(aliases.canonical_key("images"), "image");

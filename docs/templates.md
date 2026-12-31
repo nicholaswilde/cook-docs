@@ -96,7 +96,7 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | `getSource` | Formats a `source` metadata URL string or structured `{ name, url, author }` map into a Markdown link/label |
 | `sumTimers` | Sums recipe step timers into a total duration string (uses the upper bound for timer ranges; hour totals render as `2 hours 30 minutes`, longer totals as decimal days) |
 | `totalTime` | Uses `total time` / `total_time` / `totaltime` / `time required` / `time` / `duration` metadata (via `metadata_aliases`, skipping non-scalar nested `time` maps) when present, otherwise falls back to `sumTimers` |
-| `meta`      | Resolves canonical/aliased metadata keys (`serves`/`yield`, `total_time`/`time required`/`duration`, `prep_time`/`time.prep`, `cook_time`/`time.cook`, `course`/`category`, `description`/`introduction`, `image`/`images`/`picture`/`pictures`, `author`/`source.author`) and dotted nested YAML paths (`meta . "source.url"`) |
+| `meta`      | Resolves canonical/aliased metadata keys (`serves`/`yield`/`makes`, `total_time`/`time required`/`duration`, `prep_time`/`time.prep`, `cook_time`/`time.cook`, `course`/`category`, `description`/`introduction`, `image`/`images`/`picture`/`pictures`, `author`/`source.author`) and dotted nested YAML paths (`meta . "source.url"`) |
 | `toYaml`    | Formats a structured value (list, map, or scalar) as deterministic YAML       |
 | `emoji`     | Looks up an emoji (`emoji "ingredient" .Name`, `emoji "cookware" .Name`, `emoji "title" .Info.RecipeName`, `emoji "category" "breads"`, or `emoji .Name`) |
 | `ingredientEmoji` | Looks up an ingredient emoji shortcode or Unicode glyph (or `""` if unmapped) |
