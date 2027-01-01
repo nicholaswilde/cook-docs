@@ -136,15 +136,29 @@ pub fn find_image_path(recipe_path: &str, recipe_name: &str) -> Option<PathBuf> 
 }
 
 pub fn get_image_path(recipe_path: &str, recipe_name: &str) -> Option<PathBuf> {
-    if let Some(found) = find_image_path(recipe_path, recipe_name) {
-        return Some(found);
+    let found = find_image_path(recipe_path, recipe_name);
+    if found.is_none() {
+        warn_missing_image(recipe_path, recipe_name);
     }
+    found
+}
 
+fn warn_missing_image(recipe_path: &str, recipe_name: &str) {
     let parent = Path::new(recipe_path)
         .parent()
         .unwrap_or_else(|| Path::new(""));
     warn!("Image file {} missing.", parent.join(recipe_name).display());
-    None
+}
+
+/// The first http(s) URL in the `image`, `images`, `picture` or `pictures` metadata.
+/// Used when no companion image file sits next to the recipe.
+pub fn metadata_image_url(metadata: &std::collections::HashMap<String, String>) -> Option<String> {
+    ["image", "images", "picture", "pictures"]
+        .iter()
+        .filter_map(|key| metadata.get(*key))
+        .flat_map(|value| value.split(|c: char| c.is_whitespace() || ",[]\"'".contains(c)))
+        .find(|token| token.starts_with("http://") || token.starts_with("https://"))
+        .map(str::to_string)
 }
 
 pub fn find_recipe_file_paths(recipe_search_root: &str, ignore_file: &str) -> Vec<PathBuf> {
@@ -905,6 +919,7 @@ pub fn parse_file_with_links(
         image_file_path: "".to_string(),
         image_file_name: "".to_string(),
         image_slug: "".to_string(),
+        image_url: "".to_string(),
         rel_root,
         categories,
         default_tags: Vec::new(),
@@ -915,7 +930,7 @@ pub fn parse_file_with_links(
         .to_string_lossy()
         .to_string();
 
-    if let Some(img_path) = get_image_path(recipe_path, &info.recipe_name) {
+    if let Some(img_path) = find_image_path(recipe_path, &info.recipe_name) {
         info.image_file_path = img_path.to_string_lossy().to_string();
         info.image_file_name = img_path
             .file_name()
@@ -951,6 +966,13 @@ pub fn parse_file_with_links(
                 metadata.insert(key_str.clone(), val_str);
             }
             frontmatter.insert(key_str, json_val);
+        }
+    }
+
+    if info.image_file_name.is_empty() {
+        match metadata_image_url(&metadata) {
+            Some(url) => info.image_url = url,
+            None => warn_missing_image(recipe_path, &info.recipe_name),
         }
     }
 
@@ -1444,6 +1466,55 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn metadata_image_url_reads_first_http_url_of_known_keys() {
+        let mut meta = std::collections::HashMap::new();
+        assert_eq!(metadata_image_url(&meta), None);
+
+        meta.insert("image".to_string(), "soup.jpg".to_string());
+        assert_eq!(metadata_image_url(&meta), None);
+
+        meta.insert(
+            "images".to_string(),
+            r#"["https://example.com/a.jpg","https://example.com/b.jpg"]"#.to_string(),
+        );
+        assert_eq!(
+            metadata_image_url(&meta).as_deref(),
+            Some("https://example.com/a.jpg")
+        );
+
+        let mut single = std::collections::HashMap::new();
+        single.insert(
+            "picture".to_string(),
+            "http://example.com/p.png".to_string(),
+        );
+        assert_eq!(
+            metadata_image_url(&single).as_deref(),
+            Some("http://example.com/p.png")
+        );
+    }
+
+    #[test]
+    fn parse_file_uses_metadata_image_url_without_companion_file() {
+        let tmp = TempDir::new("image_url");
+        let recipe = tmp.0.join("Soup.cook");
+        fs::write(
+            &recipe,
+            "---\nimage: https://example.com/soup.jpg\n---\nBoil @water{1%l}.\n",
+        )
+        .unwrap();
+
+        let parsed = parse_file(recipe.to_str().unwrap(), &default_config()).unwrap();
+        assert_eq!(parsed.info.image_url, "https://example.com/soup.jpg");
+        assert!(parsed.info.image_file_name.is_empty());
+
+        // A companion file wins over the URL.
+        fs::write(tmp.0.join("Soup.png"), b"x").unwrap();
+        let parsed = parse_file(recipe.to_str().unwrap(), &default_config()).unwrap();
+        assert_eq!(parsed.info.image_file_name, "Soup.png");
+        assert!(parsed.info.image_url.is_empty());
     }
 
     fn default_config() -> Config {

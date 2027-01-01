@@ -78,11 +78,11 @@ fn get_header_template() -> String {
 }
 
 fn get_image_template() -> String {
-    r#"{{ define "cook.imageSection" }}{{ if .Info.ImageFileName }}![{{ .Info.RecipeName }}]({{ if .Info.RelRoot }}{{ .Info.RelRoot }}{{ else }}.{{ end }}/assets/images/{{ if .Info.ImageSlug }}{{ .Info.ImageSlug }}{{ else }}{{ lower .Info.ImageFileName | replace " " "-" }}{{ end }}){{ end }}{{ end }}"#.to_string()
+    r#"{{ define "cook.imageSection" }}{{ if .Info.ImageFileName }}![{{ .Info.RecipeName }}]({{ if .Info.RelRoot }}{{ .Info.RelRoot }}{{ else }}.{{ end }}/assets/images/{{ if .Info.ImageSlug }}{{ .Info.ImageSlug }}{{ else }}{{ lower .Info.ImageFileName | replace " " "-" }}{{ end }}){{ else if .Info.ImageURL }}![{{ .Info.RecipeName }}]({{ .Info.ImageURL }}){{ end }}{{ end }}"#.to_string()
 }
 
 fn get_lazy_image_template() -> String {
-    r#"{{ define "cook.lazyImageSection" }}{{ if .Info.ImageFileName }}![{{ .Info.RecipeName }}]({{ if .Info.RelRoot }}{{ .Info.RelRoot }}{{ else }}.{{ end }}/assets/images/{{ if .Info.ImageSlug }}{{ .Info.ImageSlug }}{{ else }}{{ lower .Info.ImageFileName | replace " " "-" }}{{ end }}){ loading=lazy }{{ end }}{{ end }}"#.to_string()
+    r#"{{ define "cook.lazyImageSection" }}{{ if .Info.ImageFileName }}![{{ .Info.RecipeName }}]({{ if .Info.RelRoot }}{{ .Info.RelRoot }}{{ else }}.{{ end }}/assets/images/{{ if .Info.ImageSlug }}{{ .Info.ImageSlug }}{{ else }}{{ lower .Info.ImageFileName | replace " " "-" }}{{ end }}){ loading=lazy }{{ else if .Info.ImageURL }}![{{ .Info.RecipeName }}]({{ .Info.ImageURL }}){ loading=lazy }{{ end }}{{ end }}"#.to_string()
 }
 
 fn get_table_template() -> String {
@@ -2551,6 +2551,7 @@ mod tests {
                 image_file_name: "My Recipe.png".to_string(),
                 image_file_path: dir.join("My Recipe.png").to_string_lossy().to_string(),
                 image_slug: "my-recipe.png".to_string(),
+                image_url: String::new(),
                 new_recipe_file_path: dir.join("my-recipe.md").to_string_lossy().to_string(),
                 recipe_name: "My Recipe".to_string(),
                 recipe_slug: "my-recipe".to_string(),
@@ -3892,6 +3893,37 @@ Add @flour{1/4%cup}.
         );
         assert!(assets_dir.join("pie.jpg").is_file());
         assert!(!assets_dir.join("pie.webp").exists());
+    }
+
+    #[test]
+    fn test_builtin_image_templates_fall_back_to_metadata_image_url() {
+        let dir = TempDir::new("image_url_tpl");
+        let cook_dir = dir.0.join("cook");
+        let out_dir = dir.0.join("docs");
+        fs::create_dir_all(&cook_dir).unwrap();
+        let path = cook_dir.join("Soup.cook");
+        fs::write(
+            &path,
+            "---\nimage: https://example.com/soup.jpg\n---\nBoil @water{1%l}.\n",
+        )
+        .unwrap();
+
+        let cfg = Config {
+            ignore_file: String::new(),
+            recipe_search_root: cook_dir.to_string_lossy().to_string(),
+            output_dir: out_dir.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+        let resources = Arc::new(RenderResources::from_config(&cfg));
+        let recipe =
+            crate::cook::parse_file_with_links(&path.to_string_lossy(), &cfg, None).unwrap();
+        assert!(try_print_documentation_with_resources(&recipe, &resources));
+
+        let md = fs::read_to_string(out_dir.join("soup.md")).unwrap();
+        assert!(
+            md.contains("![Soup](https://example.com/soup.jpg){ loading=lazy }"),
+            "md:\n{md}"
+        );
     }
 
     #[test]

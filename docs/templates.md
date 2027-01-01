@@ -74,6 +74,7 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | `.Info.RecipeName`                       | The name of the recipe taken from the recipe file name                       |
 | `.Info.RecipeSlug`                       | The lowercased hyphenated recipe stem (e.g. `my-test-recipe`)                |
 | `.Info.ImageFileName`                    | The image name if an image file is found                                     |
+| `.Info.ImageURL`                         | First http(s) URL from the `image`, `images`, `picture` or `pictures` metadata, when no image file is found |
 | `.Info.ImageFilePath`                    | The image path if an image file is found                                     |
 | `.Info.ImageSlug`                        | The lowercased hyphenated image filename (with optional `--image-ext` override) |
 | `.Info.NewRecipeFilePath`                | The new recipe file name after removal of spaces and converting to lowercase |

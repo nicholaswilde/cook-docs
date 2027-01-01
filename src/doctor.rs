@@ -883,7 +883,11 @@ fn check_recipes(
         let recipe_str = recipe_path.to_string_lossy();
         let recipe_name = crate::cook::get_recipe_name(&recipe_str);
 
-        if run_images && crate::cook::find_image_path(&recipe_str, &recipe_name).is_none() {
+        if run_images
+            && crate::cook::find_image_path(&recipe_str, &recipe_name).is_none()
+            && !crate::cook::validate_recipe_file(&recipe_str)
+                .is_ok_and(|v| crate::cook::metadata_image_url(&v.metadata).is_some())
+        {
             image_issues.push(DoctorCheck {
                 category: "recipe_images".into(),
                 severity: CheckSeverity::Warning,
@@ -2044,6 +2048,43 @@ mod tests {
         assert!(rep.healthy);
         assert!(rep.checks[0].message.contains("Configuration file valid:"));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_doctor_images_accepts_metadata_image_url() {
+        let dir = temp_dir("image_url");
+        let recipes_dir = dir.join("cook");
+        fs::create_dir_all(&recipes_dir).unwrap();
+        fs::write(
+            recipes_dir.join("Soup.cook"),
+            "---\nimage: https://example.com/soup.jpg\n---\nBoil @water{1%l}.\n",
+        )
+        .unwrap();
+        fs::write(recipes_dir.join("Stew.cook"), "Simmer @beef{1%kg}.\n").unwrap();
+        let cfg = Config {
+            ignore_file: String::new(),
+            recipe_search_root: recipes_dir.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+
+        let report = run_doctor_with_options(
+            None,
+            &Ok(cfg),
+            DoctorOptions {
+                check_recipes: true,
+                only: vec![RecipeCheckKind::Images],
+                ..DoctorOptions::default()
+            },
+        );
+
+        let warnings: Vec<_> = report
+            .checks
+            .iter()
+            .filter(|c| c.category == "recipe_images" && c.severity == CheckSeverity::Warning)
+            .collect();
+        assert_eq!(warnings.len(), 1, "report: {report:#?}");
+        assert!(warnings[0].message.contains("Stew"));
         let _ = fs::remove_dir_all(&dir);
     }
 
