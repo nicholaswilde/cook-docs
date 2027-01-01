@@ -739,7 +739,11 @@ fn split_markdown_blocks(lines: &[String]) -> Vec<Vec<String>> {
     blocks
 }
 
-fn merge_notes_lines(existing: &[String], compiled: &[String]) -> Vec<String> {
+fn merge_notes_lines(
+    existing: &[String],
+    compiled: &[String],
+    known_ref_keys: &HashSet<String>,
+) -> Vec<String> {
     let ex_blocks = split_markdown_blocks(existing);
     if ex_blocks.is_empty() {
         return compiled.to_vec();
@@ -748,11 +752,11 @@ fn merge_notes_lines(existing: &[String], compiled: &[String]) -> Vec<String> {
 
     let mut seen: HashSet<String> = ex_blocks
         .iter()
-        .map(|blk| normalize_note_for_dedup(&blk.join("\n")))
+        .map(|blk| normalize_note_for_dedup(&blk.join("\n"), known_ref_keys))
         .collect();
     let mut merged = ex_blocks;
     for blk in co_blocks {
-        let key = normalize_note_for_dedup(&blk.join("\n"));
+        let key = normalize_note_for_dedup(&blk.join("\n"), known_ref_keys);
         if !key.is_empty() && seen.insert(key) {
             merged.push(blk);
         }
@@ -849,9 +853,34 @@ fn collapse_ws(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Replace inline (`[text](url)`) and reference-style (`[text][id]` / `[text][]`)
-/// Markdown links with their display text so equivalent notes deduplicate consistently.
-fn strip_markdown_links(s: &str) -> String {
+fn find_link_text_close(s: &str, start: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut j = start;
+    while j < bytes.len() {
+        match bytes[j] {
+            b'\\' => {
+                if let Some(ch) = s[j + 1..].chars().next() {
+                    j += 1 + ch.len_utf8();
+                } else {
+                    j += 1;
+                }
+            }
+            b'[' => return None,
+            b']' => return Some(j),
+            _ => j += 1,
+        }
+    }
+    None
+}
+
+/// Replace inline (`[text](url)`), full/collapsed reference (`[text][id]` / `[text][]`),
+/// and known shortcut reference (`[text]`) Markdown links with their display text so
+/// equivalent notes deduplicate consistently. Optionally records referenced keys.
+fn strip_markdown_links_and_refs(
+    s: &str,
+    known_ref_keys: &HashSet<String>,
+    mut ref_keys_out: Option<&mut HashSet<String>>,
+) -> String {
     let bytes = s.as_bytes();
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
@@ -859,9 +888,8 @@ fn strip_markdown_links(s: &str) -> String {
     while i < bytes.len() {
         if bytes[i] == b'['
             && (i == 0 || bytes[i - 1] != b'!')
-            && let Some(close_rel) = s[i + 1..].find(']')
+            && let Some(close) = find_link_text_close(s, i + 1)
         {
-            let close = i + 1 + close_rel;
             let text = &s[i + 1..close];
             let after = close + 1;
             if after < bytes.len() && bytes[after] == b'(' {
@@ -869,6 +897,13 @@ fn strip_markdown_links(s: &str) -> String {
                 let mut j = after + 1;
                 while j < bytes.len() && depth > 0 {
                     match bytes[j] {
+                        b'\\' if j + 1 < bytes.len() => {
+                            j += 1;
+                            if let Some(ch) = s[j..].chars().next() {
+                                j += ch.len_utf8();
+                            }
+                            continue;
+                        }
                         b'(' => depth += 1,
                         b')' => depth -= 1,
                         _ => {}
@@ -884,9 +919,32 @@ fn strip_markdown_links(s: &str) -> String {
                 && bytes[after] == b'['
                 && let Some(ref_close_rel) = s[after + 1..].find(']')
             {
-                out.push_str(text);
-                i = after + 1 + ref_close_rel + 1;
-                continue;
+                let ref_id = &s[after + 1..after + 1 + ref_close_rel];
+                if !ref_id.contains('\n') && !ref_id.contains('[') {
+                    let ref_key = if ref_id.is_empty() {
+                        format!("[{}]", text.to_ascii_lowercase())
+                    } else {
+                        format!("[{}]", ref_id.to_ascii_lowercase())
+                    };
+                    if let Some(out_refs) = ref_keys_out.as_deref_mut()
+                        && !ref_key.starts_with("[^")
+                    {
+                        out_refs.insert(ref_key);
+                    }
+                    out.push_str(text);
+                    i = after + 1 + ref_close_rel + 1;
+                    continue;
+                }
+            } else {
+                let shortcut_key = format!("[{}]", text.to_ascii_lowercase());
+                if !shortcut_key.starts_with("[^") && known_ref_keys.contains(&shortcut_key) {
+                    if let Some(out_refs) = ref_keys_out.as_deref_mut() {
+                        out_refs.insert(shortcut_key);
+                    }
+                    out.push_str(text);
+                    i = after;
+                    continue;
+                }
             }
         }
         let ch = s[i..].chars().next().unwrap();
@@ -897,24 +955,44 @@ fn strip_markdown_links(s: &str) -> String {
     out
 }
 
-fn normalize_note_for_dedup(s: &str) -> String {
-    collapse_ws(&strip_markdown_links(s))
+fn strip_markdown_links(s: &str, known_ref_keys: &HashSet<String>) -> String {
+    strip_markdown_links_and_refs(s, known_ref_keys, None)
 }
 
-fn preserve_manual_blocks(lines: Vec<String>, blocks: Vec<(String, String)>) -> Vec<String> {
+fn normalize_note_for_dedup(s: &str, known_ref_keys: &HashSet<String>) -> String {
+    collapse_ws(&strip_markdown_links(s, known_ref_keys))
+}
+
+fn preserve_manual_blocks(
+    lines: Vec<String>,
+    blocks: Vec<(String, String)>,
+    known_ref_keys: &HashSet<String>,
+    dropped_ref_keys: &mut HashSet<String>,
+) -> Vec<String> {
     if blocks.is_empty() {
         return lines;
     }
 
     let joined = lines.join("\n");
     let current_norm = collapse_ws(&joined);
-    let current_note_norm = normalize_note_for_dedup(&joined);
+    let current_note_norm = normalize_note_for_dedup(&joined, known_ref_keys);
     let pending: Vec<(String, String)> = blocks
         .into_iter()
         .filter(|(_, block)| {
             let is_admonition = block.lines().next().is_some_and(is_admonition_start);
             if is_admonition {
-                !current_note_norm.contains(&normalize_note_for_dedup(block))
+                let mut blk_refs = HashSet::new();
+                let norm = collapse_ws(&strip_markdown_links_and_refs(
+                    block,
+                    known_ref_keys,
+                    Some(&mut blk_refs),
+                ));
+                if current_note_norm.contains(&norm) {
+                    dropped_ref_keys.extend(blk_refs);
+                    false
+                } else {
+                    true
+                }
             } else {
                 !current_norm.contains(&collapse_ws(block))
             }
@@ -1025,8 +1103,12 @@ fn extract_manual_preamble_blocks(
     ex_preamble: &[String],
     co_preamble_has_table: bool,
     new_preamble: &[String],
+    co_lines: &[String],
+    known_ref_keys: &HashSet<String>,
+    dropped_ref_keys: &mut HashSet<String>,
 ) -> Vec<Vec<String>> {
     let existing_norm = collapse_ws(&new_preamble.join("\n"));
+    let compiled_note_norm = normalize_note_for_dedup(&co_lines.join("\n"), known_ref_keys);
     let mut blocks = Vec::new();
     let mut current: Vec<String> = Vec::new();
     let mut fence = FenceState::default();
@@ -1042,14 +1124,53 @@ fn extract_manual_preamble_blocks(
         }
     };
 
-    for line in ex_preamble {
+    let mut i = 0;
+    while i < ex_preamble.len() {
+        let line = &ex_preamble[i];
         if fence.feed(line) || fence.is_in_fence() {
             current.push(line.clone());
+            i += 1;
+            continue;
+        }
+        if is_admonition_start(line) {
+            flush(&mut current, &mut blocks);
+            let start = i;
+            i += 1;
+            while i < ex_preamble.len() {
+                let nxt = &ex_preamble[i];
+                let is_continuation = nxt.starts_with("    ")
+                    || nxt.starts_with('\t')
+                    || (nxt.trim().is_empty()
+                        && i + 1 < ex_preamble.len()
+                        && (ex_preamble[i + 1].starts_with("    ")
+                            || ex_preamble[i + 1].starts_with('\t')));
+                if is_continuation {
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            let mut blk: Vec<String> = ex_preamble[start..i].to_vec();
+            while blk.last().is_some_and(|l| l.trim().is_empty()) {
+                blk.pop();
+            }
+            let mut blk_refs = HashSet::new();
+            let norm = collapse_ws(&strip_markdown_links_and_refs(
+                &blk.join("\n"),
+                known_ref_keys,
+                Some(&mut blk_refs),
+            ));
+            if !norm.is_empty() && !compiled_note_norm.contains(&norm) {
+                blocks.push(blk);
+            } else {
+                dropped_ref_keys.extend(blk_refs);
+            }
             continue;
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {
             flush(&mut current, &mut blocks);
+            i += 1;
             continue;
         }
         if parse_h1(line).is_some()
@@ -1057,9 +1178,11 @@ fn extract_manual_preamble_blocks(
             || (co_preamble_has_table && trimmed.starts_with('|'))
         {
             flush(&mut current, &mut blocks);
+            i += 1;
             continue;
         }
         current.push(line.clone());
+        i += 1;
     }
     flush(&mut current, &mut blocks);
     blocks
@@ -1096,6 +1219,14 @@ fn merge_structured(existing: &str, compiled: &str) -> String {
         &ex_image_ref_keys,
     );
 
+    let known_ref_keys: HashSet<String> = ex_defs
+        .iter()
+        .chain(co_defs.iter())
+        .filter(|(k, _)| !k.starts_with("[^"))
+        .map(|(k, _)| k.to_ascii_lowercase())
+        .collect();
+    let mut dropped_admonition_ref_keys: HashSet<String> = HashSet::new();
+
     let (ex_preamble, ex_sections) = split_h2_sections(&ex_lines);
 
     // 1. Preserve H1 emoji, image embed, and manual preamble prose from existing preamble
@@ -1129,8 +1260,14 @@ fn merge_structured(existing: &str, compiled: &str) -> String {
     }
 
     let co_preamble_has_table = co_preamble.iter().any(|l| l.trim().starts_with('|'));
-    let manual_preamble_blocks =
-        extract_manual_preamble_blocks(&ex_preamble, co_preamble_has_table, &new_preamble);
+    let manual_preamble_blocks = extract_manual_preamble_blocks(
+        &ex_preamble,
+        co_preamble_has_table,
+        &new_preamble,
+        &co_lines,
+        &known_ref_keys,
+        &mut dropped_admonition_ref_keys,
+    );
     if !manual_preamble_blocks.is_empty() {
         let mut insert_at = new_preamble.len();
         if let Some(tbl_idx) = new_preamble.iter().position(|l| l.trim().starts_with('|')) {
@@ -1167,7 +1304,7 @@ fn merge_structured(existing: &str, compiled: &str) -> String {
         match classify_h2(heading) {
             Some(StandardSection::Notes) => {
                 if let Some((_, ref mut prev)) = ex_notes {
-                    *prev = merge_notes_lines(prev, sec_lines);
+                    *prev = merge_notes_lines(prev, sec_lines, &known_ref_keys);
                 } else {
                     ex_notes_after_source = seen_source;
                     ex_notes = Some((heading.clone(), sec_lines.clone()));
@@ -1220,7 +1357,10 @@ fn merge_structured(existing: &str, compiled: &str) -> String {
 
         if kind == Some(StandardSection::Notes) {
             if let Some((_, ref ex_note_lines)) = ex_notes {
-                merged_sections.push((heading, merge_notes_lines(ex_note_lines, &sec_lines)));
+                merged_sections.push((
+                    heading,
+                    merge_notes_lines(ex_note_lines, &sec_lines, &known_ref_keys),
+                ));
             } else {
                 merged_sections.push((heading, sec_lines));
             }
@@ -1291,9 +1431,14 @@ fn merge_structured(existing: &str, compiled: &str) -> String {
 
     // 4. Preserve manual admonitions and Mermaid diagrams from existing body
     let manual_blocks = extract_manual_blocks(&ex_lines);
-    body_lines = preserve_manual_blocks(body_lines, manual_blocks);
+    body_lines = preserve_manual_blocks(
+        body_lines,
+        manual_blocks,
+        &known_ref_keys,
+        &mut dropped_admonition_ref_keys,
+    );
 
-    // 5. Merge footer reference / footnote definitions without duplicates or orphaned image refs
+    // 5. Merge footer reference / footnote definitions without duplicates or orphaned refs
     let mut merged_defs = co_defs;
     let mut seen_def_keys: HashSet<String> = merged_defs
         .iter()
@@ -1304,8 +1449,8 @@ fn merge_structured(existing: &str, compiled: &str) -> String {
         if seen_def_keys.contains(&k_lower) {
             continue;
         }
-        if co_has_image
-            && ex_image_ref_keys.contains(&k_lower)
+        if ((co_has_image && ex_image_ref_keys.contains(&k_lower))
+            || dropped_admonition_ref_keys.contains(&k_lower))
             && !body_references_key(&body_lines, &k)
         {
             continue;
@@ -2110,38 +2255,68 @@ Line B
 
     #[test]
     fn test_strip_markdown_links_and_normalize_note_for_dedup() {
+        let empty_refs = HashSet::new();
         assert_eq!(
             normalize_note_for_dedup(
-                "!!! note\n\n    See [Tofu Mayonnaise](tofu-mayonnaise.md) for a vegan alternative."
+                "!!! note\n\n    See [Tofu Mayonnaise](tofu-mayonnaise.md) for a vegan alternative.",
+                &empty_refs
             ),
             "!!! note See Tofu Mayonnaise for a vegan alternative."
         );
         assert_eq!(
             normalize_note_for_dedup(
-                "!!! note\n\n    See [Tofu Mayonnaise][2] for a vegan alternative."
+                "!!! note\n\n    See [Tofu Mayonnaise][2] for a vegan alternative.",
+                &empty_refs
             ),
             "!!! note See Tofu Mayonnaise for a vegan alternative."
         );
         assert_eq!(
             normalize_note_for_dedup(
-                "!!! note\n\n    See [Tofu Mayonnaise][] for a vegan alternative."
+                "!!! note\n\n    See [Tofu Mayonnaise][] for a vegan alternative.",
+                &empty_refs
             ),
             "!!! note See Tofu Mayonnaise for a vegan alternative."
         );
         assert_eq!(
             normalize_note_for_dedup(
-                "!!! note\n\n    See Tofu Mayonnaise for a vegan alternative."
+                "!!! note\n\n    See Tofu Mayonnaise for a vegan alternative.",
+                &empty_refs
             ),
             "!!! note See Tofu Mayonnaise for a vegan alternative."
         );
-        // Balanced parentheses in inline URLs
+        // Balanced parentheses and escaped parens in inline URLs
         assert_eq!(
-            strip_markdown_links("See [Mayo](https://en.wikipedia.org/wiki/Mayo_(sauce))—tasty."),
+            strip_markdown_links(
+                "See [Mayo](https://en.wikipedia.org/wiki/Mayo_(sauce))—tasty.",
+                &empty_refs
+            ),
             "See Mayo—tasty."
+        );
+        assert_eq!(
+            strip_markdown_links(r"See [Mayo](https://example.com/a\)b) now.", &empty_refs),
+            "See Mayo now."
+        );
+        // Unclosed outer bracket does not swallow inner link
+        assert_eq!(
+            strip_markdown_links(
+                "Note [see [Tofu Mayonnaise](tofu-mayonnaise.md)",
+                &empty_refs
+            ),
+            "Note [see Tofu Mayonnaise"
+        );
+        // Known shortcut reference link is stripped while plain bracketed text stays untouched
+        let mut known = HashSet::new();
+        known.insert("[tofu mayonnaise]".to_string());
+        assert_eq!(
+            strip_markdown_links(
+                "Optional [WIP] see [Tofu Mayonnaise] and ![alt](img.png) note",
+                &known
+            ),
+            "Optional [WIP] see Tofu Mayonnaise and ![alt](img.png) note"
         );
         // Plain bracketed text and image embeds remain untouched
         assert_eq!(
-            strip_markdown_links("Optional [WIP] ![alt](img.png) note"),
+            strip_markdown_links("Optional [WIP] ![alt](img.png) note", &empty_refs),
             "Optional [WIP] ![alt](img.png) note"
         );
     }
@@ -2184,6 +2359,19 @@ Line B
             "expected 2 notes after deduping inline vs ref link:\n{merged_inline}"
         );
         assert_eq!(
+            merged_inline.matches("Tofu Mayonnaise").count(),
+            1,
+            "expected single Tofu Mayonnaise after dedup:\n{merged_inline}"
+        );
+        assert!(
+            !merged_inline.contains("[Tofu Mayonnaise][2]"),
+            "duplicate ref-link body should be dropped:\n{merged_inline}"
+        );
+        assert!(
+            !merged_inline.contains("[2]: tofu-mayonnaise.md"),
+            "orphaned ref def should be pruned:\n{merged_inline}"
+        );
+        assert_eq!(
             merged_inline,
             merge_markdown(&merged_inline, compiled_inline)
         );
@@ -2210,6 +2398,19 @@ Line B
             2,
             "expected 2 notes after deduping bare text vs ref link:\n{merged_bare}"
         );
+        assert_eq!(
+            merged_bare.matches("Tofu Mayonnaise").count(),
+            1,
+            "expected single Tofu Mayonnaise after dedup:\n{merged_bare}"
+        );
+        assert!(
+            !merged_bare.contains("[Tofu Mayonnaise][2]"),
+            "duplicate ref-link body should be dropped:\n{merged_bare}"
+        );
+        assert!(
+            !merged_bare.contains("[2]: tofu-mayonnaise.md"),
+            "orphaned ref def should be pruned:\n{merged_bare}"
+        );
         assert_eq!(merged_bare, merge_markdown(&merged_bare, compiled_bare));
 
         // 3. Different link text is preserved (not falsely deduplicated)
@@ -2229,6 +2430,166 @@ Line B
             merged_diff.matches("!!! note").count(),
             2,
             "expected distinct notes to both be kept:\n{merged_diff}"
+        );
+        assert!(
+            merged_diff.contains("[Tofu Mayonnaise][2]"),
+            "distinct ref-link note should be preserved:\n{merged_diff}"
+        );
+        assert!(
+            merged_diff.contains("[2]: tofu-mayonnaise.md"),
+            "still-referenced def should be preserved:\n{merged_diff}"
+        );
+        assert_eq!(
+            merged_diff,
+            merge_markdown(&merged_diff, compiled_different)
+        );
+    }
+
+    #[test]
+    fn test_merge_deduplicates_admonitions_across_preamble_instructions_and_prunes_orphans() {
+        // 1. Preamble admonition vs compiled inline-admonition under Instructions
+        let existing_preamble = "\
+# Egg Mayo
+
+!!! note
+
+    See [Tofu Mayonnaise][2] for a vegan alternative.
+
+## :salt: Ingredients
+
+- 2 eggs
+
+## :pencil: Instructions
+
+1. Boil eggs.
+
+[2]: tofu-mayonnaise.md
+";
+        let compiled_instructions = "\
+# Egg Mayo
+
+## :salt: Ingredients
+
+- 2 eggs
+
+## :pencil: Instructions
+
+!!! note
+
+    See [Tofu Mayonnaise](tofu-mayonnaise.md) for a vegan alternative.
+
+1. Boil eggs.
+";
+        let merged_cross = merge_markdown(existing_preamble, compiled_instructions);
+        assert_eq!(
+            merged_cross.matches("!!! note").count(),
+            1,
+            "expected preamble admonition deduped against Instructions:\n{merged_cross}"
+        );
+        assert_eq!(
+            merged_cross.matches("Tofu Mayonnaise").count(),
+            1,
+            "expected single Tofu Mayonnaise across preamble/Instructions:\n{merged_cross}"
+        );
+        assert!(
+            !merged_cross.contains("[2]: tofu-mayonnaise.md"),
+            "orphaned [2] def should be pruned:\n{merged_cross}"
+        );
+        assert_eq!(
+            merged_cross,
+            merge_markdown(&merged_cross, compiled_instructions)
+        );
+
+        // 2. Deduped admonition ref preserved when still referenced in Source
+        let existing_shared_ref = "\
+# Egg Mayo
+
+## :salt: Ingredients
+
+- 2 eggs
+
+## :pencil: Instructions
+
+!!! note
+
+    See [Tofu Mayonnaise][2] for a vegan alternative.
+
+1. Boil eggs.
+
+## :link: Source
+
+- [Tofu Mayonnaise][2]
+
+[2]: tofu-mayonnaise.md
+";
+        let compiled_shared_ref = "\
+# Egg Mayo
+
+## :salt: Ingredients
+
+- 2 eggs
+
+## :pencil: Instructions
+
+!!! note
+
+    See [Tofu Mayonnaise](tofu-mayonnaise.md) for a vegan alternative.
+
+1. Boil eggs.
+
+## :link: Source
+";
+        let merged_shared = merge_markdown(existing_shared_ref, compiled_shared_ref);
+        assert_eq!(
+            merged_shared.matches("!!! note").count(),
+            1,
+            "expected single admonition:\n{merged_shared}"
+        );
+        assert!(
+            merged_shared.contains("[2]: tofu-mayonnaise.md"),
+            "ref [2] still used in Source must be preserved:\n{merged_shared}"
+        );
+        assert_eq!(
+            merged_shared,
+            merge_markdown(&merged_shared, compiled_shared_ref)
+        );
+
+        // 3. Shortcut reference link inside admonition deduped and orphaned def pruned
+        let existing_shortcut = "\
+# Egg Mayo
+
+## :salt: Ingredients
+
+- 2 eggs
+
+## :pencil: Instructions
+
+!!! note
+
+    See [Tofu Mayonnaise] for a vegan alternative.
+
+1. Boil eggs.
+
+[Tofu Mayonnaise]: tofu-mayonnaise.md
+";
+        let merged_shortcut = merge_markdown(existing_shortcut, compiled_instructions);
+        assert_eq!(
+            merged_shortcut.matches("!!! note").count(),
+            1,
+            "expected shortcut ref admonition deduped:\n{merged_shortcut}"
+        );
+        assert_eq!(
+            merged_shortcut.matches("Tofu Mayonnaise").count(),
+            1,
+            "expected single Tofu Mayonnaise for shortcut ref:\n{merged_shortcut}"
+        );
+        assert!(
+            !merged_shortcut.contains("[Tofu Mayonnaise]: tofu-mayonnaise.md"),
+            "orphaned shortcut ref def should be pruned:\n{merged_shortcut}"
+        );
+        assert_eq!(
+            merged_shortcut,
+            merge_markdown(&merged_shortcut, compiled_instructions)
         );
     }
 
