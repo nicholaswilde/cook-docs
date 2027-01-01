@@ -914,6 +914,21 @@ fn to_yaml(args: &[Value]) -> Result<Value, FuncError> {
     Ok(Value::String(format_yaml_value(&args[0], 0)))
 }
 
+fn to_yaml_field(args: &[Value]) -> Result<Value, FuncError> {
+    if args.len() < 2 {
+        return Ok(Value::String(String::new()));
+    }
+    let key = match &args[0] {
+        Value::String(s) => s.as_str(),
+        _ => return Ok(Value::String(String::new())),
+    };
+    let val = &args[1];
+    if matches!(val, Value::Nil | Value::NoValue) {
+        return Ok(Value::String(format!("{}:", yaml_scalar(key))));
+    }
+    Ok(Value::String(format_yaml_map_entry(key, val)))
+}
+
 fn emoji_fn(args: &[Value]) -> Result<Value, FuncError> {
     if args.is_empty() {
         return Ok(Value::String(String::new()));
@@ -1909,6 +1924,10 @@ pub(crate) fn build_documentation_template(
         (
             "toYaml",
             to_yaml as fn(&[Value]) -> Result<Value, FuncError>,
+        ),
+        (
+            "toYamlField",
+            to_yaml_field as fn(&[Value]) -> Result<Value, FuncError>,
         ),
         (
             "emoji",
@@ -4771,6 +4790,70 @@ TOTAL={{ totalTime .Metadata .Steps }}\n",
         assert_eq!(
             get_source_fn(&[Value::Map(name_author)]).unwrap(),
             Value::String("The Food Lab (Kenji)".to_string())
+        );
+    }
+
+    #[test]
+    fn test_to_yaml_field_helper() {
+        let s = |v: &str| Value::String(v.to_string());
+        let call = |k: &str, v: Value| match to_yaml_field(&[s(k), v]).unwrap() {
+            Value::String(out) => out,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(call("title", s("Tart")), "title: Tart");
+        assert_eq!(call("k", Value::Nil), "k:");
+        assert_eq!(call("k", Value::NoValue), "k:");
+        assert_eq!(call("k", Value::Array(vec![])), "k: []");
+        assert_eq!(call("k", Value::Map(HashMap::new())), "k: {}");
+        assert_eq!(call("k", Value::Object(HashMap::new())), "k: {}");
+        assert_eq!(
+            call("tags", Value::Array(vec![s("a"), s("b")])),
+            "tags:\n  - a\n  - b"
+        );
+        let mut m = HashMap::new();
+        m.insert("author".to_string(), s("Kenji"));
+        assert_eq!(
+            call("source", Value::Map(m.clone())),
+            "source:\n  author: Kenji"
+        );
+        assert_eq!(call("source", Value::Object(m)), "source:\n  author: Kenji");
+        // Keys with YAML-special characters are quoted
+        assert_eq!(call("a: b", s("x")), "\"a: b\": x");
+        assert_eq!(call("true", s("x")), "\"true\": x");
+        // Invalid arguments render as an empty string
+        assert_eq!(to_yaml_field(&[]).unwrap(), s(""));
+        assert_eq!(to_yaml_field(&[s("k")]).unwrap(), s(""));
+        assert_eq!(to_yaml_field(&[Value::Nil, s("v")]).unwrap(), s(""));
+    }
+
+    #[test]
+    fn test_to_yaml_field_frontmatter_range_template() {
+        let dir = TempDir::new("to_yaml_field_range");
+        let recipe_path = dir.0.join("Range.cook");
+        fs::write(
+            &recipe_path,
+            "---\nservings: 4\nsource:\n  author: Kenji\n  name: The Food Lab\n---\nMix @flour{1%cup}.\n",
+        )
+        .unwrap();
+        let tpl_path = dir.0.join("recipe.md.gotmpl");
+        fs::write(
+            &tpl_path,
+            "{{ range $k, $v := .Frontmatter }}{{ toYamlField $k $v }}\n{{ end }}",
+        )
+        .unwrap();
+        let cfg = Config {
+            recipe_search_root: dir.0.to_string_lossy().to_string(),
+            template_files: vec!["recipe.md.gotmpl".to_string()],
+            ..Config::default()
+        };
+        let resources = Arc::new(RenderResources::from_config(&cfg));
+        let parsed = crate::cook::parse_file(&recipe_path.to_string_lossy(), &cfg).unwrap();
+        assert!(try_print_documentation_with_resources(&parsed, &resources));
+        let md = fs::read_to_string(&parsed.info.new_recipe_file_path).unwrap();
+        assert!(md.contains("servings: 4"), "md:\n{md}");
+        assert!(
+            md.contains("source:\n  author: Kenji\n  name: The Food Lab"),
+            "md:\n{md}"
         );
     }
 

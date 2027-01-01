@@ -195,7 +195,7 @@ Auto-discovered (unless `-C/--config` or `COOK_DOCS_CONFIG` is given) in order: 
 
 ### Registered Template Functions
 
-`getSource`, `sumTimers`, `totalTime`, `meta`, `toYaml`, `emoji`, `ingredientEmoji`, `cookwareEmoji`, `titleEmoji`, `toGrams`, `linkRecipe` (accepts optional `.Reference`), `admonition`, `scale`, `lower`, `replace`, `round`, `add1`, `wrap`, `indent`.
+`getSource`, `sumTimers`, `totalTime`, `meta`, `toYaml`, `toYamlField`, `emoji`, `ingredientEmoji`, `cookwareEmoji`, `titleEmoji`, `toGrams`, `linkRecipe` (accepts optional `.Reference`), `admonition`, `scale`, `lower`, `replace`, `round`, `add1`, `wrap`, `indent`.
 
 ---
 

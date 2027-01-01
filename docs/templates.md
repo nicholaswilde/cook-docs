@@ -27,7 +27,7 @@ this:
 {{ template "cook.sourceSection" . }}
 ```
 
-The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides built-in helper functions (`getSource`, `sumTimers`, `totalTime`, `toYaml`, `emoji`, `ingredientEmoji`, `cookwareEmoji`, `titleEmoji`, `toGrams`, `linkRecipe`, `scale`, `lower`, `replace`, `round`, `add1`, `wrap`, `indent`) for use in custom templates.
+The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides built-in helper functions (`getSource`, `sumTimers`, `totalTime`, `toYaml`, `toYamlField`, `emoji`, `ingredientEmoji`, `cookwareEmoji`, `titleEmoji`, `toGrams`, `linkRecipe`, `scale`, `lower`, `replace`, `round`, `add1`, `wrap`, `indent`) for use in custom templates.
 
 ## Built-in Templates
 
@@ -98,6 +98,7 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | `totalTime` | Uses `total time` / `total_time` / `totaltime` / `time required` / `time` / `duration` metadata (via `metadata_aliases`, skipping non-scalar nested `time` maps) when present, otherwise falls back to `sumTimers` |
 | `meta`      | Resolves canonical/aliased metadata keys (`serves`/`yield`/`makes`, `total_time`/`time required`/`duration`, `prep_time`/`time.prep`, `cook_time`/`time.cook`, `course`/`category`, `description`/`introduction`, `image`/`images`/`picture`/`pictures`, `author`/`source.author`) and dotted nested YAML paths (`meta . "source.url"`) |
 | `toYaml`    | Formats a structured value (list, map, or scalar) as deterministic YAML       |
+| `toYamlField` | Formats one `key: value` YAML entry (`toYamlField $k $v`), nesting lists and maps with 2-space indentation and quoting special keys; handy in `range $k, $v := .Frontmatter` |
 | `emoji`     | Looks up an emoji (`emoji "ingredient" .Name`, `emoji "cookware" .Name`, `emoji "title" .Info.RecipeName`, `emoji "category" "breads"`, or `emoji .Name`) |
 | `ingredientEmoji` | Looks up an ingredient emoji shortcode or Unicode glyph (or `""` if unmapped) |
 | `cookwareEmoji` | Looks up a cookware emoji shortcode or Unicode glyph (or `""` if unmapped)  |
