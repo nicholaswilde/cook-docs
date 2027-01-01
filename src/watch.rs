@@ -218,7 +218,7 @@ fn is_companion_image(path: &Path) -> bool {
         .is_some_and(|ext| {
             matches!(
                 ext.to_ascii_lowercase().as_str(),
-                "jpg" | "jpeg" | "png" | "webp"
+                "jpg" | "jpeg" | "png" | "webp" | "heic"
             )
         })
 }
