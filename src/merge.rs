@@ -748,11 +748,11 @@ fn merge_notes_lines(existing: &[String], compiled: &[String]) -> Vec<String> {
 
     let mut seen: HashSet<String> = ex_blocks
         .iter()
-        .map(|blk| collapse_ws(&blk.join("\n")))
+        .map(|blk| normalize_note_for_dedup(&blk.join("\n")))
         .collect();
     let mut merged = ex_blocks;
     for blk in co_blocks {
-        let key = collapse_ws(&blk.join("\n"));
+        let key = normalize_note_for_dedup(&blk.join("\n"));
         if !key.is_empty() && seen.insert(key) {
             merged.push(blk);
         }
@@ -849,15 +849,76 @@ fn collapse_ws(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Replace inline (`[text](url)`) and reference-style (`[text][id]` / `[text][]`)
+/// Markdown links with their display text so equivalent notes deduplicate consistently.
+fn strip_markdown_links(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+
+    while i < bytes.len() {
+        if bytes[i] == b'['
+            && (i == 0 || bytes[i - 1] != b'!')
+            && let Some(close_rel) = s[i + 1..].find(']')
+        {
+            let close = i + 1 + close_rel;
+            let text = &s[i + 1..close];
+            let after = close + 1;
+            if after < bytes.len() && bytes[after] == b'(' {
+                let mut depth = 1usize;
+                let mut j = after + 1;
+                while j < bytes.len() && depth > 0 {
+                    match bytes[j] {
+                        b'(' => depth += 1,
+                        b')' => depth -= 1,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if depth == 0 {
+                    out.push_str(text);
+                    i = j;
+                    continue;
+                }
+            } else if after < bytes.len()
+                && bytes[after] == b'['
+                && let Some(ref_close_rel) = s[after + 1..].find(']')
+            {
+                out.push_str(text);
+                i = after + 1 + ref_close_rel + 1;
+                continue;
+            }
+        }
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
+}
+
+fn normalize_note_for_dedup(s: &str) -> String {
+    collapse_ws(&strip_markdown_links(s))
+}
+
 fn preserve_manual_blocks(lines: Vec<String>, blocks: Vec<(String, String)>) -> Vec<String> {
     if blocks.is_empty() {
         return lines;
     }
 
-    let current_norm = collapse_ws(&lines.join("\n"));
+    let joined = lines.join("\n");
+    let current_norm = collapse_ws(&joined);
+    let current_note_norm = normalize_note_for_dedup(&joined);
     let pending: Vec<(String, String)> = blocks
         .into_iter()
-        .filter(|(_, block)| !current_norm.contains(&collapse_ws(block)))
+        .filter(|(_, block)| {
+            let is_admonition = block.lines().next().is_some_and(is_admonition_start);
+            if is_admonition {
+                !current_note_norm.contains(&normalize_note_for_dedup(block))
+            } else {
+                !current_norm.contains(&collapse_ws(block))
+            }
+        })
         .collect();
     if pending.is_empty() {
         return lines;
@@ -2045,5 +2106,167 @@ Line B
             !merged_empty.contains("## :memo: Notes"),
             "empty stub should be dropped:\n{merged_empty}"
         );
+    }
+
+    #[test]
+    fn test_strip_markdown_links_and_normalize_note_for_dedup() {
+        assert_eq!(
+            normalize_note_for_dedup(
+                "!!! note\n\n    See [Tofu Mayonnaise](tofu-mayonnaise.md) for a vegan alternative."
+            ),
+            "!!! note See Tofu Mayonnaise for a vegan alternative."
+        );
+        assert_eq!(
+            normalize_note_for_dedup(
+                "!!! note\n\n    See [Tofu Mayonnaise][2] for a vegan alternative."
+            ),
+            "!!! note See Tofu Mayonnaise for a vegan alternative."
+        );
+        assert_eq!(
+            normalize_note_for_dedup(
+                "!!! note\n\n    See [Tofu Mayonnaise][] for a vegan alternative."
+            ),
+            "!!! note See Tofu Mayonnaise for a vegan alternative."
+        );
+        assert_eq!(
+            normalize_note_for_dedup(
+                "!!! note\n\n    See Tofu Mayonnaise for a vegan alternative."
+            ),
+            "!!! note See Tofu Mayonnaise for a vegan alternative."
+        );
+        // Balanced parentheses in inline URLs
+        assert_eq!(
+            strip_markdown_links("See [Mayo](https://en.wikipedia.org/wiki/Mayo_(sauce))—tasty."),
+            "See Mayo—tasty."
+        );
+        // Plain bracketed text and image embeds remain untouched
+        assert_eq!(
+            strip_markdown_links("Optional [WIP] ![alt](img.png) note"),
+            "Optional [WIP] ![alt](img.png) note"
+        );
+    }
+
+    #[test]
+    fn test_merge_deduplicates_inline_admonition_links_vs_ref_links_and_bare_text() {
+        let existing = "\
+# Egg Mayo
+
+!!! note
+
+    See [Tofu Mayonnaise][2] for a vegan alternative.
+
+## :salt: Ingredients
+
+- 2 eggs
+
+[2]: tofu-mayonnaise.md
+";
+        // 1. Compiled inline link matches existing reference-style link
+        let compiled_inline = "\
+# Egg Mayo
+
+!!! note
+
+    See [Tofu Mayonnaise](tofu-mayonnaise.md) for a vegan alternative.
+
+!!! note
+
+    Made with hard-boiled eggs—no raw eggs, oil, or dairy.
+
+## :salt: Ingredients
+
+- 2 eggs
+";
+        let merged_inline = merge_markdown(existing, compiled_inline);
+        assert_eq!(
+            merged_inline.matches("!!! note").count(),
+            2,
+            "expected 2 notes after deduping inline vs ref link:\n{merged_inline}"
+        );
+        assert_eq!(
+            merged_inline,
+            merge_markdown(&merged_inline, compiled_inline)
+        );
+
+        // 2. Compiled bare text matches existing reference-style link (issue #155 repro)
+        let compiled_bare = "\
+# Egg Mayo
+
+!!! note
+
+    See Tofu Mayonnaise for a vegan alternative.
+
+!!! note
+
+    Made with hard-boiled eggs—no raw eggs, oil, or dairy.
+
+## :salt: Ingredients
+
+- 2 eggs
+";
+        let merged_bare = merge_markdown(existing, compiled_bare);
+        assert_eq!(
+            merged_bare.matches("!!! note").count(),
+            2,
+            "expected 2 notes after deduping bare text vs ref link:\n{merged_bare}"
+        );
+        assert_eq!(merged_bare, merge_markdown(&merged_bare, compiled_bare));
+
+        // 3. Different link text is preserved (not falsely deduplicated)
+        let compiled_different = "\
+# Egg Mayo
+
+!!! note
+
+    See [Vegan Aioli](vegan-aioli.md) for a vegan alternative.
+
+## :salt: Ingredients
+
+- 2 eggs
+";
+        let merged_diff = merge_markdown(existing, compiled_different);
+        assert_eq!(
+            merged_diff.matches("!!! note").count(),
+            2,
+            "expected distinct notes to both be kept:\n{merged_diff}"
+        );
+    }
+
+    #[test]
+    fn test_merge_notes_section_deduplicates_inline_vs_reference_links() {
+        let existing = "\
+# Salad
+
+## :salt: Ingredients
+
+- 1 lettuce
+
+## :memo: Notes
+
+See [Tofu Mayonnaise][2] for a vegan alternative.
+
+[2]: tofu-mayonnaise.md
+";
+        let compiled = "\
+# Salad
+
+## :salt: Ingredients
+
+- 1 lettuce
+
+## :memo: Notes
+
+See [Tofu Mayonnaise](tofu-mayonnaise.md) for a vegan alternative.
+
+Serve chilled.
+";
+        let merged = merge_markdown(existing, compiled);
+        assert_eq!(
+            merged.matches("Tofu Mayonnaise").count(),
+            1,
+            "expected Notes section link note to be deduplicated:\n{merged}"
+        );
+        assert!(merged.contains("Serve chilled."), "merged:\n{merged}");
+        assert_eq!(merged, merge_markdown(&merged, compiled));
     }
 }
