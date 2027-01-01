@@ -914,6 +914,31 @@ fn to_yaml(args: &[Value]) -> Result<Value, FuncError> {
     Ok(Value::String(format_yaml_value(&args[0], 0)))
 }
 
+fn to_yaml_field(args: &[Value]) -> Result<Value, FuncError> {
+    if args.len() < 2 {
+        return Ok(Value::String(String::new()));
+    }
+    let key = match &args[0] {
+        Value::String(s) => s.as_str(),
+        _ => return Ok(Value::String(String::new())),
+    };
+    let val = &args[1];
+    if matches!(val, Value::Nil | Value::NoValue) {
+        return Ok(Value::String(format!("{key}:")));
+    }
+    if matches!(val, Value::Object(_) | Value::Array(_)) {
+        let nested = format_yaml_value(val, 1);
+        if nested.is_empty() {
+            return Ok(Value::String(format!("{key}:")));
+        }
+        return Ok(Value::String(format!("{key}:\n{nested}")));
+    }
+    Ok(Value::String(format!(
+        "{key}: {}",
+        format_yaml_value(val, 0)
+    )))
+}
+
 fn emoji_fn(args: &[Value]) -> Result<Value, FuncError> {
     if args.is_empty() {
         return Ok(Value::String(String::new()));
@@ -1909,6 +1934,10 @@ pub(crate) fn build_documentation_template(
         (
             "toYaml",
             to_yaml as fn(&[Value]) -> Result<Value, FuncError>,
+        ),
+        (
+            "toYamlField",
+            to_yaml_field as fn(&[Value]) -> Result<Value, FuncError>,
         ),
         (
             "emoji",
