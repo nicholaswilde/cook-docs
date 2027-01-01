@@ -130,27 +130,29 @@ pub fn find_image_path(recipe_path: &str, recipe_name: &str) -> Option<PathBuf> 
     } else {
         parent
     };
-    // Extensions match ASCII case-insensitively (`Soup.JPG`), in this order of preference.
-    let entries: Vec<PathBuf> = std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .collect();
-
-    for ext in ["webp", "jpg", "jpeg", "png", "heic"] {
-        let found = entries.iter().find(|path| {
-            path.file_stem().is_some_and(|stem| stem == recipe_name)
-                && path
-                    .extension()
-                    .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(ext))
-                && path.is_file()
-        });
-        if let Some(path) = found {
-            return Some(parent.join(path.file_name()?));
+    // Extensions match ASCII case-insensitively (`Soup.JPG`). One pass keeps the best match by
+    // extension priority, then by file name, so the result does not depend on directory order.
+    const EXTENSIONS: [&str; 5] = ["webp", "jpg", "jpeg", "png", "heic"];
+    let mut best: Option<(usize, std::ffi::OsString)> = None;
+    for entry in std::fs::read_dir(dir).ok()?.filter_map(|entry| entry.ok()) {
+        let path = entry.path();
+        if path.file_stem().is_none_or(|stem| stem != recipe_name) {
+            continue;
+        }
+        let Some(rank) = path.extension().and_then(|ext| {
+            EXTENSIONS
+                .iter()
+                .position(|known| ext.to_string_lossy().eq_ignore_ascii_case(known))
+        }) else {
+            continue;
+        };
+        let name = entry.file_name();
+        if path.is_file() && best.as_ref().is_none_or(|(r, n)| (rank, &name) < (*r, n)) {
+            best = Some((rank, name));
         }
     }
 
-    None
+    best.map(|(_, name)| parent.join(name))
 }
 
 pub fn get_image_path(recipe_path: &str, recipe_name: &str) -> Option<PathBuf> {

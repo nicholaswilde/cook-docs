@@ -773,6 +773,14 @@ mod tests {
             vec![bagels.clone()]
         );
 
+        // .heic in any letter case counts as a companion image
+        let heic_img = root.join("Bagels.HEIC");
+        assert!(is_candidate_path(&heic_img, &targets));
+        assert_eq!(
+            resolve_affected_recipes(std::slice::from_ref(&heic_img), &targets, &discovered),
+            vec![bagels.clone()]
+        );
+
         // Copied image inside assets_dir is ignored to avoid render loops
         assert!(!is_candidate_path(&assets_img, &targets));
         assert!(resolve_affected_recipes(&[assets_img], &targets, &discovered).is_empty());
