@@ -23,7 +23,7 @@
 - [src/lib.rs](src/lib.rs): Library root exporting `config`, `cook`, `doctor`, `document`, `enrichment`, `merge`, `nav`, `types`, `update`, and `watch`.
 - [src/config.rs](src/config.rs): Configuration loader merging defaults, TOML/YAML/JSON config files (`figment`), `COOK_DOCS_*` env vars, and CLI args (`clap`).
 - [src/cook.rs](src/cook.rs): `.cook` file discovery (`.cookdocsignore` aware), output/image path resolution, category tag resolution, ingredient/cookware aggregation, AST step cross-linking, and Cooklang parsing.
-- [src/document.rs](src/document.rs): Built-in `gtmpl-ng` templates, custom template helpers (`emoji`, `titleEmoji`, `toGrams`, `linkRecipe`, `scale`, `meta`, `toYaml`, `totalTime`, etc.), Markdown formatting, asset copying/WebP conversion, and output writing.
+- [src/document.rs](src/document.rs): Built-in `gtmpl-ng` templates, custom template helpers (`emoji`, `titleEmoji`, `toGrams`, `linkRecipe`, `scale`, `meta`, `toYaml`, `toYamlField`, `totalTime`, etc.), Markdown formatting, asset copying/WebP conversion, and output writing.
 - [src/enrichment.rs](src/enrichment.rs): Emoji mapping table, ingredient density/weights table (with `exclude_small_units_except`), internal recipe cross-link index (with `[ingredient_aliases]`), and metadata alias groups (`MetadataAliases`).
 - [src/merge.rs](src/merge.rs): Non-destructive Markdown merge (marker regions and structure-aware section/frontmatter/reference preservation).
 - [src/nav.rs](src/nav.rs): Format-preserving navigation sync, dedupe, prune, and audit (`cook-docs nav <audit|prune|dedupe|sync>`) for Zensical (`zensical.toml`) and MkDocs (`mkdocs.yml` / `mkdocs.yaml`).
