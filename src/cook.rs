@@ -152,13 +152,29 @@ fn warn_missing_image(recipe_path: &str, recipe_name: &str) {
 
 /// The first http(s) URL in the `image`, `images`, `picture` or `pictures` metadata.
 /// Used when no companion image file sits next to the recipe.
+/// A list is read as JSON, so a comma inside a URL (`w_800,c_fill`) stays in the URL.
 pub fn metadata_image_url(metadata: &std::collections::HashMap<String, String>) -> Option<String> {
+    let is_url = |text: &str| text.starts_with("http://") || text.starts_with("https://");
     ["image", "images", "picture", "pictures"]
         .iter()
         .filter_map(|key| metadata.get(*key))
-        .flat_map(|value| value.split(|c: char| c.is_whitespace() || ",[]\"'".contains(c)))
-        .find(|token| token.starts_with("http://") || token.starts_with("https://"))
-        .map(str::to_string)
+        .find_map(|value| {
+            let value = value.trim();
+            if value.starts_with('[') {
+                let items = serde_json::from_str::<Vec<serde_json::Value>>(value).ok()?;
+                return items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .find(|item| is_url(item))
+                    .map(str::to_string);
+            }
+            value
+                .split_whitespace()
+                .map(|token| token.trim_end_matches(','))
+                .find(|token| is_url(token))
+                .map(str::to_string)
+        })
 }
 
 pub fn find_recipe_file_paths(recipe_search_root: &str, ignore_file: &str) -> Vec<PathBuf> {
@@ -1483,6 +1499,25 @@ mod tests {
         assert_eq!(
             metadata_image_url(&meta).as_deref(),
             Some("https://example.com/a.jpg")
+        );
+
+        let mut cdn = std::collections::HashMap::new();
+        cdn.insert(
+            "image".to_string(),
+            "https://res.example.com/upload/w_800,c_fill,q_auto/soup.jpg".to_string(),
+        );
+        assert_eq!(
+            metadata_image_url(&cdn).as_deref(),
+            Some("https://res.example.com/upload/w_800,c_fill,q_auto/soup.jpg")
+        );
+        let mut cdn_list = std::collections::HashMap::new();
+        cdn_list.insert(
+            "images".to_string(),
+            r#"["https://img.example.com/cdn-cgi/image/width=800,quality=80/a.jpg"]"#.to_string(),
+        );
+        assert_eq!(
+            metadata_image_url(&cdn_list).as_deref(),
+            Some("https://img.example.com/cdn-cgi/image/width=800,quality=80/a.jpg")
         );
 
         let mut single = std::collections::HashMap::new();
