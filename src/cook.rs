@@ -156,15 +156,52 @@ pub fn find_image_path(recipe_path: &str, recipe_name: &str) -> Option<PathBuf> 
 }
 
 pub fn get_image_path(recipe_path: &str, recipe_name: &str) -> Option<PathBuf> {
-    if let Some(found) = find_image_path(recipe_path, recipe_name) {
-        return Some(found);
+    let found = find_image_path(recipe_path, recipe_name);
+    if found.is_none() {
+        warn_missing_image(recipe_path, recipe_name);
     }
+    found
+}
 
+fn warn_missing_image(recipe_path: &str, recipe_name: &str) {
     let parent = Path::new(recipe_path)
         .parent()
         .unwrap_or_else(|| Path::new(""));
     warn!("Image file {} missing.", parent.join(recipe_name).display());
-    None
+}
+
+/// The first http(s) URL in the `image`, `images`, `picture` or `pictures` metadata.
+/// Used when no companion image file sits next to the recipe.
+/// A list is read as JSON, so a comma inside a URL (`w_800,c_fill`) stays in the URL.
+pub fn metadata_image_url(metadata: &std::collections::HashMap<String, String>) -> Option<String> {
+    let is_url = |text: &str| text.starts_with("http://") || text.starts_with("https://");
+    ["image", "images", "picture", "pictures"]
+        .iter()
+        .filter_map(|key| {
+            metadata.get(*key).or_else(|| {
+                metadata
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                    .map(|(_, v)| v)
+            })
+        })
+        .find_map(|value| {
+            let value = value.trim();
+            if value.starts_with('[') {
+                let items = serde_json::from_str::<Vec<serde_json::Value>>(value).ok()?;
+                return items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .find(|item| is_url(item))
+                    .map(str::to_string);
+            }
+            value
+                .split_whitespace()
+                .map(|token| token.trim_end_matches(','))
+                .find(|token| is_url(token))
+                .map(str::to_string)
+        })
 }
 
 pub fn find_recipe_file_paths(recipe_search_root: &str, ignore_file: &str) -> Vec<PathBuf> {
@@ -925,6 +962,7 @@ pub fn parse_file_with_links(
         image_file_path: "".to_string(),
         image_file_name: "".to_string(),
         image_slug: "".to_string(),
+        image_url: "".to_string(),
         rel_root,
         categories,
         default_tags: Vec::new(),
@@ -935,7 +973,7 @@ pub fn parse_file_with_links(
         .to_string_lossy()
         .to_string();
 
-    if let Some(img_path) = get_image_path(recipe_path, &info.recipe_name) {
+    if let Some(img_path) = find_image_path(recipe_path, &info.recipe_name) {
         info.image_file_path = img_path.to_string_lossy().to_string();
         info.image_file_name = img_path
             .file_name()
@@ -971,6 +1009,13 @@ pub fn parse_file_with_links(
                 metadata.insert(key_str.clone(), val_str);
             }
             frontmatter.insert(key_str, json_val);
+        }
+    }
+
+    if info.image_file_name.is_empty() {
+        match metadata_image_url(&metadata) {
+            Some(url) => info.image_url = url,
+            None => warn_missing_image(recipe_path, &info.recipe_name),
         }
     }
 
@@ -1507,6 +1552,98 @@ mod tests {
         let recipe = tmp.0.join("Soup.cook");
 
         assert!(find_image_path(recipe.to_str().unwrap(), "Soup").is_none());
+    }
+
+    #[test]
+    fn metadata_image_url_reads_first_http_url_of_known_keys() {
+        let mut meta = std::collections::HashMap::new();
+        assert_eq!(metadata_image_url(&meta), None);
+
+        meta.insert("image".to_string(), "soup.jpg".to_string());
+        assert_eq!(metadata_image_url(&meta), None);
+
+        meta.insert(
+            "images".to_string(),
+            r#"["https://example.com/a.jpg","https://example.com/b.jpg"]"#.to_string(),
+        );
+        assert_eq!(
+            metadata_image_url(&meta).as_deref(),
+            Some("https://example.com/a.jpg")
+        );
+
+        let mut cdn = std::collections::HashMap::new();
+        cdn.insert(
+            "image".to_string(),
+            "https://res.example.com/upload/w_800,c_fill,q_auto/soup.jpg".to_string(),
+        );
+        assert_eq!(
+            metadata_image_url(&cdn).as_deref(),
+            Some("https://res.example.com/upload/w_800,c_fill,q_auto/soup.jpg")
+        );
+        let mut cdn_list = std::collections::HashMap::new();
+        cdn_list.insert(
+            "images".to_string(),
+            r#"["https://img.example.com/cdn-cgi/image/width=800,quality=80/a.jpg"]"#.to_string(),
+        );
+        assert_eq!(
+            metadata_image_url(&cdn_list).as_deref(),
+            Some("https://img.example.com/cdn-cgi/image/width=800,quality=80/a.jpg")
+        );
+
+        let mut single = std::collections::HashMap::new();
+        single.insert(
+            "picture".to_string(),
+            "http://example.com/p.png".to_string(),
+        );
+        assert_eq!(
+            metadata_image_url(&single).as_deref(),
+            Some("http://example.com/p.png")
+        );
+
+        let mut upper = std::collections::HashMap::new();
+        upper.insert(
+            "Image".to_string(),
+            "https://example.com/upper.jpg".to_string(),
+        );
+        assert_eq!(
+            metadata_image_url(&upper).as_deref(),
+            Some("https://example.com/upper.jpg")
+        );
+    }
+
+    #[test]
+    fn parse_file_uses_metadata_image_url_without_companion_file() {
+        let tmp = TempDir::new("image_url");
+        let recipe = tmp.0.join("Soup.cook");
+        fs::write(
+            &recipe,
+            "---\nimage: https://example.com/soup.jpg\n---\nBoil @water{1%l}.\n",
+        )
+        .unwrap();
+
+        let parsed = parse_file(recipe.to_str().unwrap(), &default_config()).unwrap();
+        assert_eq!(parsed.info.image_url, "https://example.com/soup.jpg");
+        assert!(parsed.info.image_file_name.is_empty());
+
+        // YAML list with a local entry before a CDN URL containing commas.
+        let list_recipe = tmp.0.join("Stew.cook");
+        fs::write(
+            &list_recipe,
+            "---\nimages:\n  - soup.jpg\n  - https://res.example.com/upload/w_800,c_fill/soup.jpg\n---\nBoil @water{1%l}.\n",
+        )
+        .unwrap();
+        let parsed_list = parse_file(list_recipe.to_str().unwrap(), &default_config()).unwrap();
+        assert_eq!(
+            parsed_list.info.image_url,
+            "https://res.example.com/upload/w_800,c_fill/soup.jpg"
+        );
+        assert!(parsed_list.info.image_file_name.is_empty());
+
+        // A companion file wins over the URL.
+        fs::write(tmp.0.join("Soup.png"), b"x").unwrap();
+        let parsed = parse_file(recipe.to_str().unwrap(), &default_config()).unwrap();
+        assert_eq!(parsed.info.image_file_name, "Soup.png");
+        assert!(parsed.info.image_url.is_empty());
     }
 
     fn default_config() -> Config {

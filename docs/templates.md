@@ -74,6 +74,7 @@ The tool renders Go-compatible templates using [`gtmpl-ng`][5] and provides buil
 | `.Info.RecipeName`                       | The name of the recipe taken from the recipe file name                       |
 | `.Info.RecipeSlug`                       | The lowercased hyphenated recipe stem (e.g. `my-test-recipe`)                |
 | `.Info.ImageFileName`                    | The image name if an image file is found                                     |
+| `.Info.ImageURL`                         | First http(s) URL from the `image`, `images`, `picture` or `pictures` metadata, when no image file is found |
 | `.Info.ImageFilePath`                    | The image path if an image file is found                                     |
 | `.Info.ImageSlug`                        | The lowercased hyphenated image filename (with optional `--image-ext` override) |
 | `.Info.NewRecipeFilePath`                | The new recipe file name after removal of spaces and converting to lowercase |
@@ -181,7 +182,7 @@ markdown_extensions:
 
 See [mkdocs-material][14] for reference.
 
-Companion images matching `<Recipe Name>.<ext>` are detected automatically in priority order `.webp`, `.jpg`, `.jpeg`, `.png`, `.heic` (extensions match in any letter case). Output Markdown and image slugs are lowercased with spaces replaced by hyphens, e.g. `My Recipe Name.cook -> my-recipe-name.md` and `My Recipe Name.png -> my-recipe-name.png` (`.Info.ImageSlug`).
+Companion images matching `<Recipe Name>.<ext>` are detected automatically in priority order `.webp`, `.jpg`, `.jpeg`, `.png`, `.heic` (extensions match in any letter case). Output Markdown and image slugs are lowercased with spaces replaced by hyphens, e.g. `My Recipe Name.cook -> my-recipe-name.md` and `My Recipe Name.png -> my-recipe-name.png` (`.Info.ImageSlug`). When no companion image file is present, `cook.imageSection` and `cook.lazyImageSection` fall back to `.Info.ImageURL` (the first `http://` or `https://` URL from `image`, `images`, `picture`, or `pictures` metadata).
 
 Pass `--assets-dir <DIR>` to copy companion images (slug-named) during rendering. Use `--image-ext-map jpg=webp,jpeg=webp` (or `[image_ext_map]` in config) to selectively rewrite matching extensions in `.Info.ImageSlug` while leaving `.png`/`.webp` untouched, `--convert-images webp` (with optional `--image-quality 80`) to convert `.jpg`/`.jpeg` assets directly to `.webp` via `cwebp` on copy, or legacy `--image-ext webp` to override every extension unconditionally.
 
@@ -365,6 +366,7 @@ Run `cook-docs --jsonify` to inspect the full parsed data structure on stdout:
     "ImageFileName": "My Test Recipe.png",
     "ImageFilePath": "/path/to/cook-docs/testdata/My Test Recipe.png",
     "ImageSlug": "my-test-recipe.png",
+    "ImageURL": "",
     "NewRecipeFilePath": "/path/to/cook-docs/testdata/my-test-recipe.md",
     "RecipeName": "My Test Recipe",
     "RecipeSlug": "my-test-recipe",

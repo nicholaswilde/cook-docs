@@ -499,6 +499,9 @@ pub struct Info {
     pub image_file_path: String,
     #[serde(rename = "ImageSlug", default)]
     pub image_slug: String,
+    /// First image URL from the `image`, `images`, `picture` or `pictures` metadata, when no companion file exists.
+    #[serde(rename = "ImageURL", default)]
+    pub image_url: String,
     #[serde(rename = "NewRecipeFilePath")]
     pub new_recipe_file_path: String,
     #[serde(rename = "RecipeName")]

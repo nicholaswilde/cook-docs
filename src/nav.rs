@@ -3848,6 +3848,7 @@ Breads = [
                 image_file_name: String::new(),
                 image_file_path: String::new(),
                 image_slug: String::new(),
+                image_url: String::new(),
                 new_recipe_file_path: dir
                     .join("docs/breads/brioche.md")
                     .to_string_lossy()
