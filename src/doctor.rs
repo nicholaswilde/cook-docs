@@ -883,9 +883,18 @@ fn check_recipes(
         let recipe_str = recipe_path.to_string_lossy();
         let recipe_name = crate::cook::get_recipe_name(&recipe_str);
 
-        if run_images
-            && crate::cook::find_image_path(&recipe_str, &recipe_name).is_none()
-            && !crate::cook::validate_recipe_file(&recipe_str)
+        let missing_local_image =
+            run_images && crate::cook::find_image_path(&recipe_str, &recipe_name).is_none();
+
+        if !needs_parse && !missing_local_image {
+            continue;
+        }
+
+        let validation_result = crate::cook::validate_recipe_file(&recipe_str);
+
+        if missing_local_image
+            && !validation_result
+                .as_ref()
                 .is_ok_and(|v| crate::cook::metadata_image_url(&v.metadata).is_some())
         {
             image_issues.push(DoctorCheck {
@@ -905,7 +914,7 @@ fn check_recipes(
             continue;
         }
 
-        match crate::cook::validate_recipe_file(&recipe_str) {
+        match validation_result {
             Ok(validation) => {
                 parsed_count += 1;
                 if run_syntax {
@@ -2070,7 +2079,7 @@ mod tests {
 
         let report = run_doctor_with_options(
             None,
-            &Ok(cfg),
+            &Ok(cfg.clone()),
             DoctorOptions {
                 check_recipes: true,
                 only: vec![RecipeCheckKind::Images],
@@ -2085,6 +2094,23 @@ mod tests {
             .collect();
         assert_eq!(warnings.len(), 1, "report: {report:#?}");
         assert!(warnings[0].message.contains("Stew"));
+
+        // Combined run (needs_parse && run_images) shares the single parse result.
+        let combined = run_doctor_with_options(
+            None,
+            &Ok(cfg),
+            DoctorOptions {
+                check_recipes: true,
+                ..DoctorOptions::default()
+            },
+        );
+        let combined_warnings: Vec<_> = combined
+            .checks
+            .iter()
+            .filter(|c| c.category == "recipe_images" && c.severity == CheckSeverity::Warning)
+            .collect();
+        assert_eq!(combined_warnings.len(), 1, "report: {combined:#?}");
+        assert!(combined_warnings[0].message.contains("Stew"));
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -157,7 +157,14 @@ pub fn metadata_image_url(metadata: &std::collections::HashMap<String, String>) 
     let is_url = |text: &str| text.starts_with("http://") || text.starts_with("https://");
     ["image", "images", "picture", "pictures"]
         .iter()
-        .filter_map(|key| metadata.get(*key))
+        .filter_map(|key| {
+            metadata.get(*key).or_else(|| {
+                metadata
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                    .map(|(_, v)| v)
+            })
+        })
         .find_map(|value| {
             let value = value.trim();
             if value.starts_with('[') {
@@ -1529,6 +1536,16 @@ mod tests {
             metadata_image_url(&single).as_deref(),
             Some("http://example.com/p.png")
         );
+
+        let mut upper = std::collections::HashMap::new();
+        upper.insert(
+            "Image".to_string(),
+            "https://example.com/upper.jpg".to_string(),
+        );
+        assert_eq!(
+            metadata_image_url(&upper).as_deref(),
+            Some("https://example.com/upper.jpg")
+        );
     }
 
     #[test]
@@ -1544,6 +1561,20 @@ mod tests {
         let parsed = parse_file(recipe.to_str().unwrap(), &default_config()).unwrap();
         assert_eq!(parsed.info.image_url, "https://example.com/soup.jpg");
         assert!(parsed.info.image_file_name.is_empty());
+
+        // YAML list with a local entry before a CDN URL containing commas.
+        let list_recipe = tmp.0.join("Stew.cook");
+        fs::write(
+            &list_recipe,
+            "---\nimages:\n  - soup.jpg\n  - https://res.example.com/upload/w_800,c_fill/soup.jpg\n---\nBoil @water{1%l}.\n",
+        )
+        .unwrap();
+        let parsed_list = parse_file(list_recipe.to_str().unwrap(), &default_config()).unwrap();
+        assert_eq!(
+            parsed_list.info.image_url,
+            "https://res.example.com/upload/w_800,c_fill/soup.jpg"
+        );
+        assert!(parsed_list.info.image_file_name.is_empty());
 
         // A companion file wins over the URL.
         fs::write(tmp.0.join("Soup.png"), b"x").unwrap();

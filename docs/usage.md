@@ -168,7 +168,7 @@ cook-docs -c ./cook --no-convert-images --no-optimize-png doctor --strict
 Recipe and nav checks cover:
 
 - **Cooklang syntax (`recipe_syntax`)**: strict parse errors (`[ERROR]`) and parser warnings (`[WARN]`) with structured `details` (`line`, distinct `rule` names such as `deprecated_metadata_syntax`, `unsupported_metadata_value`, `empty_quantity_unit`, `empty_quantity_value`, `invalid_single_word_name`, `invalid_timer_quantity`, `invalid_component_note`, `incompatible_units`, etc.)
-- **Companion images (`recipe_images`)**: warns when no matching `.webp`, `.jpg`, `.jpeg`, or `.png` image exists alongside a recipe
+- **Companion images (`recipe_images`)**: warns when no matching `.webp`, `.jpg`, `.jpeg`, or `.png` image exists alongside a recipe and no `http(s)` URL is provided in `image`, `images`, `picture`, or `pictures` metadata
 - **Required metadata (`recipe_metadata`)**: errors when any key listed in `required_metadata` / `--required-metadata` is missing or empty (`details.missing_keys`)
 - **Unmapped emojis (`recipe_emojis`)**: warns about ingredients or cookware missing from `emoji_file` / inline `emoji` (`details.unmapped_ingredients`, `details.unmapped_cookware`)
 - **Ignored ingredients (`recipe_ignored`)**: warns when a `.cook` file tags an ingredient listed in `ignored_ingredients_file` or `ignored_ingredients` with `@` (`details.ignored_ingredients`)

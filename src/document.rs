@@ -3924,6 +3924,31 @@ Add @flour{1/4%cup}.
             md.contains("![Soup](https://example.com/soup.jpg){ loading=lazy }"),
             "md:\n{md}"
         );
+
+        let tpl_path = dir.0.join("image-only.gotmpl");
+        fs::write(&tpl_path, r#"{{ template "cook.imageSection" . }}"#).unwrap();
+        let non_lazy_cfg = Config {
+            template_files: vec![tpl_path.to_string_lossy().to_string()],
+            ..cfg
+        };
+        let non_lazy_resources = Arc::new(RenderResources::from_config(&non_lazy_cfg));
+        let non_lazy_recipe =
+            crate::cook::parse_file_with_links(&path.to_string_lossy(), &non_lazy_cfg, None)
+                .unwrap();
+        assert!(try_print_documentation_with_resources(
+            &non_lazy_recipe,
+            &non_lazy_resources
+        ));
+
+        let non_lazy_md = fs::read_to_string(out_dir.join("soup.md")).unwrap();
+        assert!(
+            non_lazy_md.contains("![Soup](https://example.com/soup.jpg)"),
+            "md:\n{non_lazy_md}"
+        );
+        assert!(
+            !non_lazy_md.contains("{ loading=lazy }"),
+            "md:\n{non_lazy_md}"
+        );
     }
 
     #[test]
