@@ -32,7 +32,7 @@ Render recipes from a specific directory into a separate output folder (mirrorin
 cook-docs --recipe-search-root ./recipes --output-dir ./docs/recipes
 ```
 
-Render one or more specific recipes while keeping `--recipe-search-root` as the base for mirrored output paths, and optionally copy companion images (`.webp`, `.jpg`, `.jpeg`, `.png`) into an assets directory:
+Render one or more specific recipes while keeping `--recipe-search-root` as the base for mirrored output paths, and optionally copy companion images (`.webp`, `.jpg`, `.jpeg`, `.png`, `.heic`, any letter case) into an assets directory:
 
 ```bash
 cook-docs -c ./cook -o ./docs --assets-dir ./docs/assets/images ./cook/breads/Bagels.cook
@@ -106,7 +106,7 @@ Customize the debounce delay (default `300` ms) and combine with standard flags:
 cook-docs watch --recipe-search-root ./recipes --output-dir ./docs --debounce 500
 ```
 
-Editing a single `.cook` file or its companion image (`.jpg`, `.jpeg`, `.png`, `.webp`) re-renders only that recipe; editing a template file re-renders recipes in that directory and nested subdirectories; editing a shared/external template, enrichment file (`emoji_file`, `weights_file`, `ignored_ingredients_file`), or the active config file reloads settings and re-renders all discovered recipes. Press `Ctrl+C` to stop.
+Editing a single `.cook` file or its companion image (`.jpg`, `.jpeg`, `.png`, `.webp`, `.heic`) re-renders only that recipe; editing a template file re-renders recipes in that directory and nested subdirectories; editing a shared/external template, enrichment file (`emoji_file`, `weights_file`, `ignored_ingredients_file`), or the active config file reloads settings and re-renders all discovered recipes. Press `Ctrl+C` to stop.
 
 ## :compass: Navigation Sync
 
@@ -168,7 +168,7 @@ cook-docs -c ./cook --no-convert-images --no-optimize-png doctor --strict
 Recipe and nav checks cover:
 
 - **Cooklang syntax (`recipe_syntax`)**: strict parse errors (`[ERROR]`) and parser warnings (`[WARN]`) with structured `details` (`line`, distinct `rule` names such as `deprecated_metadata_syntax`, `unsupported_metadata_value`, `empty_quantity_unit`, `empty_quantity_value`, `invalid_single_word_name`, `invalid_timer_quantity`, `invalid_component_note`, `incompatible_units`, etc.)
-- **Companion images (`recipe_images`)**: warns when no matching `.webp`, `.jpg`, `.jpeg`, or `.png` image exists alongside a recipe
+- **Companion images (`recipe_images`)**: warns when no matching `.webp`, `.jpg`, `.jpeg`, `.png`, or `.heic` image (any letter case) exists alongside a recipe
 - **Required metadata (`recipe_metadata`)**: errors when any key listed in `required_metadata` / `--required-metadata` is missing or empty (`details.missing_keys`)
 - **Unmapped emojis (`recipe_emojis`)**: warns about ingredients or cookware missing from `emoji_file` / inline `emoji` (`details.unmapped_ingredients`, `details.unmapped_cookware`)
 - **Ignored ingredients (`recipe_ignored`)**: warns when a `.cook` file tags an ingredient listed in `ignored_ingredients_file` or `ignored_ingredients` with `@` (`details.ignored_ingredients`)

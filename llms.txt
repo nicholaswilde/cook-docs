@@ -2,7 +2,7 @@
 
 > Rust CLI for automatically generating standardized Markdown documentation from Cooklang (`.cook`) recipes using Go-compatible templates (`gtmpl-ng`).
 
-`cook-docs` recursively scans directories (or targets explicit recipe paths), parses `.cook` recipes with `cooklang`, resolves companion images (`.webp`, `.jpg`, `.jpeg`, `.png`) with optional asset copying and WebP conversion, enriches output with emojis, gram weight conversions, category tags, ingredient/step cross-links, and scaling helpers, supports non-destructive `--merge`, live `watch` mode, `doctor` diagnostics, Zensical/MkDocs `--nav-file` sync, `self-update`, shell completions, and man page generation.
+`cook-docs` recursively scans directories (or targets explicit recipe paths), parses `.cook` recipes with `cooklang`, resolves companion images (`.webp`, `.jpg`, `.jpeg`, `.png`, `.heic`, any letter case) with optional asset copying and WebP conversion, enriches output with emojis, gram weight conversions, category tags, ingredient/step cross-links, and scaling helpers, supports non-destructive `--merge`, live `watch` mode, `doctor` diagnostics, Zensical/MkDocs `--nav-file` sync, `self-update`, shell completions, and man page generation.
 
 ## Documentation
 

@@ -125,14 +125,34 @@ pub fn find_image_path(recipe_path: &str, recipe_name: &str) -> Option<PathBuf> 
         .parent()
         .unwrap_or_else(|| Path::new(""));
 
-    for ext in ["webp", "jpg", "jpeg", "png"] {
-        let candidate = parent.join(format!("{}.{}", recipe_name, ext));
-        if candidate.exists() {
-            return Some(candidate);
+    let dir = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    // Extensions match ASCII case-insensitively (`Soup.JPG`). One pass keeps the best match by
+    // extension priority, then by file name, so the result does not depend on directory order.
+    const EXTENSIONS: [&str; 5] = ["webp", "jpg", "jpeg", "png", "heic"];
+    let mut best: Option<(usize, std::ffi::OsString)> = None;
+    for entry in std::fs::read_dir(dir).ok()?.filter_map(|entry| entry.ok()) {
+        let path = entry.path();
+        if path.file_stem().is_none_or(|stem| stem != recipe_name) {
+            continue;
+        }
+        let Some(rank) = path.extension().and_then(|ext| {
+            EXTENSIONS
+                .iter()
+                .position(|known| ext.to_string_lossy().eq_ignore_ascii_case(known))
+        }) else {
+            continue;
+        };
+        let name = entry.file_name();
+        if path.is_file() && best.as_ref().is_none_or(|(r, n)| (rank, &name) < (*r, n)) {
+            best = Some((rank, name));
         }
     }
 
-    None
+    best.map(|(_, name)| parent.join(name))
 }
 
 pub fn get_image_path(recipe_path: &str, recipe_name: &str) -> Option<PathBuf> {
@@ -1444,6 +1464,49 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn touch(dir: &Path, name: &str) {
+        fs::write(dir.join(name), b"x").unwrap();
+    }
+
+    #[test]
+    fn find_image_path_matches_extension_case_insensitively() {
+        let tmp = TempDir::new("image_case");
+        touch(&tmp.0, "Soup.JPG");
+        let recipe = tmp.0.join("Soup.cook");
+
+        let found = find_image_path(recipe.to_str().unwrap(), "Soup").unwrap();
+
+        assert_eq!(found, tmp.0.join("Soup.JPG"));
+    }
+
+    #[test]
+    fn find_image_path_finds_heic_and_keeps_extension_order() {
+        let tmp = TempDir::new("image_heic");
+        touch(&tmp.0, "Soup.HEIC");
+        let recipe = tmp.0.join("Soup.cook");
+        assert_eq!(
+            find_image_path(recipe.to_str().unwrap(), "Soup").unwrap(),
+            tmp.0.join("Soup.HEIC")
+        );
+
+        touch(&tmp.0, "Soup.png");
+        assert_eq!(
+            find_image_path(recipe.to_str().unwrap(), "Soup").unwrap(),
+            tmp.0.join("Soup.png")
+        );
+    }
+
+    #[test]
+    fn find_image_path_ignores_other_names_and_step_images() {
+        let tmp = TempDir::new("image_other");
+        touch(&tmp.0, "Soup.1.jpg");
+        touch(&tmp.0, "Soup2.jpg");
+        touch(&tmp.0, "Soup.txt");
+        let recipe = tmp.0.join("Soup.cook");
+
+        assert!(find_image_path(recipe.to_str().unwrap(), "Soup").is_none());
     }
 
     fn default_config() -> Config {

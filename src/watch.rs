@@ -218,7 +218,7 @@ fn is_companion_image(path: &Path) -> bool {
         .is_some_and(|ext| {
             matches!(
                 ext.to_ascii_lowercase().as_str(),
-                "jpg" | "jpeg" | "png" | "webp"
+                "jpg" | "jpeg" | "png" | "webp" | "heic"
             )
         })
 }
@@ -770,6 +770,14 @@ mod tests {
         assert!(is_candidate_path(&bagels_img, &targets));
         assert_eq!(
             resolve_affected_recipes(std::slice::from_ref(&bagels_img), &targets, &discovered),
+            vec![bagels.clone()]
+        );
+
+        // .heic in any letter case counts as a companion image
+        let heic_img = root.join("Bagels.HEIC");
+        assert!(is_candidate_path(&heic_img, &targets));
+        assert_eq!(
+            resolve_affected_recipes(std::slice::from_ref(&heic_img), &targets, &discovered),
             vec![bagels.clone()]
         );
 
